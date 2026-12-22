@@ -34,6 +34,14 @@ export function applyOverlay(index: RadarIndex, pending: PendingWrite[]): RadarI
       notes.set(note.id, rest);
     }
     for (const comparison of write.comparisons ?? []) comparisons.set(comparison.id, comparison);
+    // A merge: the kept product shows the moved dossier; removed records leave the list.
+    for (const [from, to] of Object.entries(write.dossierMoves ?? {})) {
+      const source = products.get(from);
+      const kept = products.get(to);
+      if (source?.dossier && kept && !kept.dossier) products.set(to, { ...kept, dossier: source.dossier });
+    }
+    for (const id of write.removedProducts ?? []) products.delete(id);
+    for (const id of write.removedComparisons ?? []) comparisons.delete(id);
     for (const request of write.evalRequests) {
       if (!requests.has(request.id)) requests.set(request.id, { ...request, path: `data/eval-requests/${request.id}.json`, state: 'queued' });
     }

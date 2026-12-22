@@ -178,6 +178,7 @@ export function ProductDetail() {
           <>
             <Link className="button" to={`${base}/status`}>Change status</Link>
             <Link className="button" to={`${base}/edit`}>Edit</Link>
+            <Link className="button" to={`${base}/merge`}>Merge into&hellip;</Link>
             <Link className="button" to={`/notes/new?product=${encodeURIComponent(product.id)}`}>Add note</Link>
           </>
         )}

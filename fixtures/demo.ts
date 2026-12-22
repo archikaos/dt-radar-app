@@ -467,3 +467,20 @@ export function demoProductRecord(id: string): Product {
   const { type: _t, vendor_name: _v, relations_in: _r, note_ids: _n, comparison_ids: _c, evaluated_via: _ev, dossier: _d, eval: _e, ...record } = found;
   return record;
 }
+
+/**
+ * A small merge plan (migration/merge-plan.json) in the shape the migration writes: a near duplicate,
+ * an edition pair and a single-product entry that can only be declined.
+ */
+export const demoMergePlan: { kind: string; products: string[]; proposal: string; applied: boolean }[] = [
+  { kind: 'near_duplicate', products: ['initech-tabulate', 'globex-grid'], proposal: 'Both records describe a web sheet editor; probably one product listed twice.', applied: false },
+  { kind: 'not_software', products: ['acme-pixel-queue'], proposal: 'May be a service rather than software. Review the record.', applied: false },
+  { kind: 'edition', products: ['acme-sheets', 'acme-sheets-connector'], proposal: 'The connector may be an edition of the editor.', applied: false },
+];
+
+/** Migration source rows -> product ids (the migration map), with invented row keys. */
+export const demoMigrationMap: Record<string, { product: string }> = {
+  'row-0001': { product: 'acme-sheets' },
+  'row-0002': { product: 'globex-grid' },
+  'row-0003': { product: 'initech-tabulate' },
+};

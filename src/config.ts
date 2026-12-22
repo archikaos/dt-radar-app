@@ -35,4 +35,11 @@ export const paths = {
   comparison: (id: string) => `data/comparisons/${id}.json`,
   evalRequest: (id: string) => `data/eval-requests/${id}.json`,
   note: (id: string) => `data/notes/${id.slice(0, 4)}/${id}.md`,
+  /** Duplicate review list written by the migration; entries are marked when decided. */
+  mergePlan: 'migration/merge-plan.json',
+  /** Migration source row -> product id; rows of a merged product are pointed at the kept one. */
+  migrationMap: 'migration/notion-map.json',
 };
+
+/** Paths outside data/ that a write may touch: the two migration files a merge updates. */
+export const writableOutsideData: readonly string[] = [paths.mergePlan, paths.migrationMap];

@@ -192,3 +192,42 @@ describe('scorecards and product facets in the app', () => {
     expect(screen.getByText(/skipped: no row with this id/)).toBeTruthy();
   });
 });
+
+describe('merging duplicates', () => {
+  it('merges a product into another from its page: pick, preview, confirm', async () => {
+    renderApp('/products/globex-grid');
+    fireEvent.click(await screen.findByRole('link', { name: 'Merge into…' }));
+    expect(await screen.findByRole('heading', { level: 1, name: 'Merge Globex Grid into another product' })).toBeTruthy();
+    fireEvent.change(screen.getByLabelText('Product to keep'), { target: { value: 'tabulate' } });
+    fireEvent.click(await screen.findByRole('button', { name: /Initech Tabulate/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Preview merge' }));
+    expect(await screen.findByText('globex-grid merged into initech-tabulate (aliases added: Globex Grid)')).toBeTruthy();
+    expect(screen.getByText('data/products/globex-grid.json')).toBeTruthy();
+    expect(screen.getByText(/2 deleted, in one commit/)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm merge' }));
+    expect(await screen.findByRole('heading', { level: 1, name: 'Initech Tabulate' })).toBeTruthy();
+    expect(screen.getByText('Globex Grid')).toBeTruthy(); // now an alias
+  });
+
+  it('lists open merge-plan entries; a single-product entry can only be declined', async () => {
+    renderApp('/duplicates');
+    expect(await screen.findByText('3 open of 3.')).toBeTruthy();
+    const items = screen.getAllByRole('listitem').filter(li => li.classList.contains('merge-entry'));
+    expect(items).toHaveLength(3);
+    const single = items[1] as HTMLElement;
+    expect(within(single).queryByRole('button', { name: 'Preview' })).toBeNull();
+    fireEvent.click(within(single).getByRole('button', { name: 'Decline' }));
+    fireEvent.change(within(single).getByLabelText('Reason for keeping them separate'), { target: { value: 'It is software' } });
+    fireEvent.click(within(single).getByRole('button', { name: 'Record: keep separate' }));
+    expect(await screen.findByText('2 open of 3.')).toBeTruthy();
+
+    const pair = screen.getAllByRole('listitem').find(li => li.classList.contains('merge-entry') && li.textContent?.includes('Edition')) as HTMLElement;
+    fireEvent.change(within(pair).getByLabelText('Keep'), { target: { value: 'acme-sheets-connector' } });
+    fireEvent.click(within(pair).getByRole('button', { name: 'Preview' }));
+    expect(await within(pair).findByText(/acme-sheets merged into acme-sheets-connector/)).toBeTruthy();
+    fireEvent.click(within(pair).getByRole('button', { name: 'Apply: keep Acme Sheets Connector' }));
+    expect(await screen.findByText('1 open of 3.')).toBeTruthy();
+    fireEvent.click(screen.getByText('Decided (2)'));
+    expect(screen.getByText(/kept separate \(It is software\)/)).toBeTruthy();
+  });
+});

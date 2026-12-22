@@ -411,3 +411,9 @@ details.help { margin-top: 24px; }
 .skeleton-line { height: 14px; border-radius: 4px; background: var(--surface-2); margin: 10px 0; animation: pulse 1.2s ease-in-out infinite; }
 @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.45; } }
 @media (prefers-reduced-motion: reduce) { .skeleton-line { animation: none; } }
+
+/* ---------- merge ---------- */
+.merge-preview { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 4px 12px 12px; margin-top: 16px; }
+.merge-files li { padding: 3px 0; }
+.merge-entry { border: 1px solid var(--border); border-radius: var(--radius); padding: 10px 12px; margin: 10px 0; background: var(--surface); }
+.merge-entry h3 { margin: 0 0 4px; font-size: 1rem; }

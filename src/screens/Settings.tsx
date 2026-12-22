@@ -77,6 +77,12 @@ export function Settings() {
         )}
       </section>
 
+      <section aria-labelledby="duplicates-heading">
+        <h2 id="duplicates-heading">Duplicates</h2>
+        <p>Work through the merge plan: merge products that are one record, or record that they stay separate.</p>
+        <p><Link className="button" to="/duplicates">Review duplicates</Link></p>
+      </section>
+
       <section aria-labelledby="device-heading">
         <h2 id="device-heading">This device</h2>
         <p>Forgetting removes the token, the repository names, any unsent note draft and cached data from this browser. Nothing in the repository changes.</p>

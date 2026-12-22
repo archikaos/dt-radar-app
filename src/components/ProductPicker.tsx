@@ -60,3 +60,52 @@ export function ProductPicker({ products, value, onChange, label = 'Products' }:
     </div>
   );
 }
+
+export interface SingleProductPickerProps {
+  products: IndexProduct[];
+  value: string | null;
+  onChange(next: string | null): void;
+  label: string;
+  /** Ids that cannot be chosen. */
+  exclude?: readonly string[];
+  hint?: string;
+}
+
+/** Search for one product. */
+export function SingleProductPicker({ products, value, onChange, label, exclude = [], hint }: SingleProductPickerProps) {
+  const id = useId();
+  const [query, setQuery] = useState('');
+  const chosen = value ? products.find(p => p.id === value) : undefined;
+  const matches = query.trim() === ''
+    ? []
+    : products.filter(p => p.id !== value && !exclude.includes(p.id) && matchesSearch(p, query)).sort((a, b) => a.name.localeCompare(b.name)).slice(0, 8);
+
+  return (
+    <div className="field picker">
+      <label htmlFor={id}>{label}</label>
+      {value && (
+        <ul className="picked">
+          <li>
+            <span className="picked-name">{chosen?.name ?? value} <span className="muted">{chosen ? (chosen.vendor_name ?? chosen.vendor) : '(not in the index)'}</span></span>
+            <button type="button" className="button small" aria-label={`Clear ${chosen?.name ?? value}`} onClick={() => onChange(null)}>Clear</button>
+          </li>
+        </ul>
+      )}
+      <input id={id} type="search" value={query} onChange={e => setQuery(e.target.value)} placeholder="Type a product or vendor name" autoComplete="off"
+        aria-describedby={hint ? `${id}-hint` : undefined} />
+      {hint && <p id={`${id}-hint`} className="field-hint">{hint}</p>}
+      {matches.length > 0 && (
+        <ul className="picker-matches">
+          {matches.map(p => (
+            <li key={p.id}>
+              <button type="button" onClick={() => { onChange(p.id); setQuery(''); }}>
+                {p.name} <span className="muted">{p.vendor_name ?? p.vendor}</span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      {query.trim() !== '' && matches.length === 0 && <p className="field-hint">No product matches.</p>}
+    </div>
+  );
+}

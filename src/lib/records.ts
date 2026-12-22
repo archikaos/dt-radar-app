@@ -6,10 +6,14 @@
 import { config, paths } from '../config.ts';
 import { ConflictError, describeError, RepoError, ValidationError } from './client.ts';
 import type { CommitBase, CommitFile, RepoClient } from './client.ts';
-import { excerpt, serializeFrontMatter, serializeJson } from './frontmatter.ts';
+import { excerpt, parseFrontMatter, serializeFrontMatter, serializeJson } from './frontmatter.ts';
+import {
+  declinePlanEntry, isOpenEntry, markPlanMerged, mergeProducts, parsePlan, remapMigrationMap, repoFromTexts, serializePlan,
+} from './merge.ts';
+import type { MergeResult, PlanEntry } from './merge.ts';
 import { evalRequestId, noteId, slugify, truncateSlug, uniqueId } from './slug.ts';
 import type {
-  Comparison, ComparisonCell, EvalRequest, IndexProduct, NoteFrontMatter, Product, Proposed, ProposedCell, Relation, Taxonomy, Vendor,
+  Comparison, ComparisonCell, EvalRequest, IndexProduct, NoteFrontMatter, Product, Proposed, ProposedCell, RadarIndex, Relation, Taxonomy, Vendor,
 } from './types.ts';
 import {
   subtypeIds, validateComparison, validateEvalRequest, validateNoteFrontMatter, validateProduct, validateVendor,
@@ -33,6 +37,12 @@ export interface WriteResult {
   evalRequests: EvalRequest[];
   /** Comparison sets written; absent in writes recorded by an older version of the app. */
   comparisons?: Comparison[];
+  /** Product ids whose files were deleted (merged into another product). */
+  removedProducts?: string[];
+  /** Comparison set ids whose files were deleted. */
+  removedComparisons?: string[];
+  /** Removed product id -> kept product id, when the removed product's dossier moved to the kept one. */
+  dossierMoves?: Record<string, string>;
 }
 
 const DERIVED_KEYS = ['type', 'vendor_name', 'relations_in', 'note_ids', 'comparison_ids', 'evaluated_via', 'dossier', 'eval'] as const;
@@ -680,4 +690,212 @@ export function productIdOfBranch(branch: string, changed: string[]): string | n
   const rest = branch.startsWith(config.evalBranchPrefix) ? branch.slice(config.evalBranchPrefix.length) : branch;
   const id = rest.replace(/-(\d{4}-\d{2}-\d{2}|\d{8})(T?\d{4,6}Z?)?(-\d+)?$/, '');
   return id === '' ? null : id;
+}
+
+// ---------- merging duplicate products ----------
+
+export interface MergeInput {
+  keep: string;
+  removes: string[];
+  /** New name for the kept product; its old name becomes an alias. */
+  name?: string;
+  date: string;
+  /** 0-based merge-plan entry this merge decides, with the products the caller saw in it. */
+  plan?: { index: number; products: string[] };
+}
+
+export interface MergePreview extends MergeResult {
+  input: MergeInput;
+  /** Problems the merge would introduce; a preview with errors cannot be committed. */
+  errors: string[];
+  files: CommitFile[];
+  base: CommitBase;
+  /** The written records, parsed back, for the overlay. */
+  write: Omit<WriteResult, 'commitSha'>;
+}
+
+const sameList = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((id, i) => id === b[i]);
+
+/** The merge-plan entry the caller acts on, re-read from the stored plan. */
+function planEntryAt(plan: PlanEntry[], at: { index: number; products: string[] }): PlanEntry {
+  const entry = plan[at.index];
+  if (!entry || !sameList(entry.products, at.products)) {
+    throw new ConflictError('the merge plan changed in the repository. Reload the list of duplicates.', [paths.mergePlan]);
+  }
+  if (!isOpenEntry(entry)) {
+    throw new ValidationError([`entry ${at.index + 1} is already decided (${entry.decision ?? 'applied'}${entry.kept ? `, kept ${entry.kept}` : ''})`]);
+  }
+  return entry;
+}
+
+/** Problems of a record that its new content has and its old content did not. */
+function introduced(before: string[], after: string[]): string[] {
+  const had = new Set(before);
+  return after.filter(problem => !had.has(problem));
+}
+
+/**
+ * Read every file a merge touches at the head of main, build the merge and check it. Which files are
+ * touched comes from the index (with own pending writes): products with a relation to a removed product,
+ * notes and comparison sets that name one. Their content is read from the repository, not the index.
+ * The result is checked with the app's validators; only problems the merge introduces count.
+ */
+export async function previewMerge(client: RepoClient, context: WriteContext, index: RadarIndex, input: MergeInput): Promise<MergePreview> {
+  const removes = [...new Set(input.removes)];
+  const gone = new Set(removes);
+  if (input.plan) {
+    // The stored plan is checked again below; this catches a plain usage error early.
+    if (input.plan.products.length < 2) throw new ValidationError(['this entry names one product; it is not a merge. Edit the record by hand, or decline the entry.']);
+    if (!input.plan.products.includes(input.keep)) throw new ValidationError([`${input.keep} is not one of the entry's products (${input.plan.products.join(', ')})`]);
+  }
+
+  const productPaths = new Set([input.keep, ...removes].map(paths.product));
+  for (const product of index.products) {
+    if (product.relations.some(rel => gone.has(rel.product))) productPaths.add(paths.product(product.id));
+  }
+  const notePaths = index.notes.filter(note => note.products.some(p => gone.has(p.id))).map(note => note.path);
+  const setPaths = index.comparisons.filter(set => set.products.some(id => gone.has(id))).map(set => paths.comparison(set.id));
+  const dossierPaths = [input.keep, ...removes].map(paths.dossier);
+  const prepared = await prepare(client, [...productPaths, ...notePaths, ...setPaths, ...dossierPaths, paths.mergePlan, paths.migrationMap]);
+  const texts = prepared.texts;
+
+  // The plan entry is checked first, as in the CLI: a decided entry is not merged again.
+  let plan: PlanEntry[];
+  try { plan = parsePlan(texts[paths.mergePlan] ?? null); } catch { throw new ValidationError([`${paths.mergePlan} is not valid JSON; fix it in the repository first`]); }
+  if (input.plan) planEntryAt(plan, input.plan);
+
+  // Products that were not read are taken from the index; the merge only needs their vendor.
+  const fileTexts: Record<string, string | null> = { ...texts };
+  delete fileTexts[paths.mergePlan];
+  delete fileTexts[paths.migrationMap];
+  for (const product of index.products) {
+    const path = paths.product(product.id);
+    if (!(path in fileTexts)) fileTexts[path] = serializeJson(toProductRecord(product));
+  }
+  let result: MergeResult;
+  try {
+    result = mergeProducts(repoFromTexts(fileTexts), input.keep, removes, input.date, input.name ? { name: input.name } : {});
+  } catch (err) {
+    throw new ValidationError([(err as Error).message]);
+  }
+  for (const path of result.changes.keys()) {
+    if (!(path in texts)) throw new Error(`the merge would change ${path}, which was not read; reload the index and try again`);
+  }
+
+  // Merge plan: entries naming only merged products are now decided.
+  const marked = markPlanMerged(plan, input.keep, removes, input.date, input.plan?.index);
+  if (marked) {
+    result.changes.set(paths.mergePlan, serializePlan(marked.plan));
+    result.report.push(...marked.report);
+  }
+  // Migration map: absent in repositories that were not migrated.
+  const mapText = texts[paths.migrationMap] ?? null;
+  if (mapText !== null) {
+    let remapped;
+    try { remapped = remapMigrationMap(mapText, input.keep, removes); } catch { throw new ValidationError([`${paths.migrationMap} is not valid JSON; fix it in the repository first`]); }
+    if (remapped) {
+      result.changes.set(paths.migrationMap, remapped.text);
+      result.report.push(`${remapped.changed} migration map row(s) now map to ${input.keep}`);
+    }
+  }
+
+  // Check every written record; only problems the merge introduces block it.
+  const idsBefore = context.productIds;
+  const idsAfter = new Set([...context.productIds].filter(id => !gone.has(id)));
+  const errors: string[] = [];
+  const write: MergePreview['write'] = {
+    label: `Merged ${removes.join(', ')} into ${input.keep}`,
+    products: [], vendors: [], notes: [], evalRequests: [], comparisons: [],
+    removedProducts: removes, removedComparisons: [], dossierMoves: {},
+  };
+  const old = (path: string) => texts[path] ?? null;
+  const parseOld = (path: string): unknown => { const text = old(path); if (text === null) return null; try { return JSON.parse(text); } catch { return null; } };
+  for (const [path, content] of result.changes) {
+    if (content === null) {
+      const comparison = /^data\/comparisons\/([^/]+)\.json$/.exec(path);
+      if (comparison?.[1]) write.removedComparisons?.push(comparison[1]);
+      continue;
+    }
+    if (path.startsWith('data/products/')) {
+      const next = JSON.parse(content) as Product;
+      const before = parseOld(path);
+      const productContext = (ids: ReadonlySet<string>) => ({ taxonomy: context.taxonomy, vendorIds: context.vendorIds, productIds: ids });
+      const problems = introduced(before === null ? [] : validateProduct(before, productContext(idsBefore)), validateProduct(next, productContext(idsAfter)));
+      errors.push(...problems.map(problem => `${path}: ${problem}`));
+      write.products.push(next);
+    } else if (path.startsWith('data/comparisons/')) {
+      const next = JSON.parse(content) as Comparison;
+      const before = parseOld(path);
+      const problems = introduced(
+        before === null ? [] : validateComparison(before, { taxonomy: context.taxonomy, productIds: idsBefore }),
+        validateComparison(next, { taxonomy: context.taxonomy, productIds: idsAfter }),
+      );
+      errors.push(...problems.map(problem => `${path}: ${problem}`));
+      write.comparisons?.push(next);
+    } else if (path.startsWith('data/notes/')) {
+      const next = parseFrontMatter<NoteFrontMatter>(content);
+      const beforeText = old(path);
+      let before: unknown = null;
+      if (beforeText !== null) { try { before = parseFrontMatter(beforeText).front; } catch { before = null; } }
+      const problems = introduced(
+        before === null ? [] : validateNoteFrontMatter(before, { taxonomy: context.taxonomy, productIds: idsBefore }),
+        validateNoteFrontMatter(next.front, { taxonomy: context.taxonomy, productIds: idsAfter }),
+      );
+      errors.push(...problems.map(problem => `${path}: ${problem}`));
+      write.notes.push({ ...next.front, path, excerpt: excerpt(next.body), body: next.body });
+    } else if (path.startsWith('data/dossiers/')) {
+      const from = removes.find(id => result.changes.get(paths.dossier(id)) === null && old(paths.dossier(id)) !== null);
+      if (from && path === paths.dossier(input.keep) && old(path) === null) (write.dossierMoves as Record<string, string>)[from] = input.keep;
+    }
+  }
+
+  const files: CommitFile[] = [...result.changes].map(([path, content]) => ({ path, content }));
+  return { ...result, input: { ...input, removes }, errors, files, base: prepared.base, write };
+}
+
+/** Commit a previewed merge as one commit. Refuses a preview with errors. */
+export async function commitMerge(client: RepoClient, preview: MergePreview): Promise<WriteResult> {
+  check(preview.errors);
+  const { commitSha } = await client.commitFiles({
+    message: `merge ${preview.input.removes.join(', ')} into ${preview.input.keep}`,
+    files: preview.files,
+    base: preview.base,
+  });
+  return { ...preview.write, commitSha };
+}
+
+/** Read and commit a merge in one step (the merge plan's Apply). */
+export async function mergeProductsNow(client: RepoClient, context: WriteContext, index: RadarIndex, input: MergeInput): Promise<{ preview: MergePreview; write: WriteResult | null }> {
+  const preview = await previewMerge(client, context, index, input);
+  if (preview.errors.length > 0) return { preview, write: null };
+  return { preview, write: await commitMerge(client, preview) };
+}
+
+/** The stored merge plan at the head of main; an empty list when the file does not exist. */
+export async function readMergePlan(client: RepoClient): Promise<{ exists: boolean; entries: PlanEntry[] }> {
+  const head = await client.getHead();
+  const file = await client.readFile(paths.mergePlan, head.commitSha);
+  if (!file) return { exists: false, entries: [] };
+  try {
+    return { exists: true, entries: parsePlan(file.text) };
+  } catch {
+    throw new ValidationError([`${paths.mergePlan} is not valid JSON; fix it in the repository first`]);
+  }
+}
+
+/** Record that the products of a merge-plan entry stay separate. */
+export async function declineMerge(client: RepoClient, input: { index: number; products: string[]; reason: string; date: string }): Promise<WriteResult> {
+  if (input.reason.trim() === '') throw new ValidationError(['give a reason for keeping the products separate']);
+  const prepared = await prepare(client, [paths.mergePlan]);
+  if (prepared.texts[paths.mergePlan] === null) throw new ConflictError('the merge plan is no longer in the repository', [paths.mergePlan]);
+  let plan: PlanEntry[];
+  try { plan = parsePlan(prepared.texts[paths.mergePlan] ?? null); } catch { throw new ValidationError([`${paths.mergePlan} is not valid JSON; fix it in the repository first`]); }
+  planEntryAt(plan, input);
+  const next = declinePlanEntry(plan, input.index, input.reason, input.date);
+  const { commitSha } = await client.commitFiles({
+    message: `merge plan: keep ${input.products.join(', ')} separate`,
+    files: [{ path: paths.mergePlan, content: serializePlan(next) }],
+    base: prepared.base,
+  });
+  return empty(commitSha, `Kept ${input.products.join(', ')} separate`);
 }

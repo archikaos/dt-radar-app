@@ -6,8 +6,10 @@ import { Board } from './screens/Board.tsx';
 import { ChangeStatus } from './screens/ChangeStatus.tsx';
 import { Compare } from './screens/Compare.tsx';
 import { Connect } from './screens/Connect.tsx';
+import { Duplicates } from './screens/Duplicates.tsx';
 import { EditComparison } from './screens/EditComparison.tsx';
 import { EditProduct } from './screens/EditProduct.tsx';
+import { MergeProduct } from './screens/MergeProduct.tsx';
 import { NewProduct } from './screens/NewProduct.tsx';
 import { NotFound } from './screens/NotFound.tsx';
 import { ProductDetail } from './screens/ProductDetail.tsx';
@@ -34,6 +36,7 @@ export function App() {
           <Route path="/products/:id" element={<ProductDetail />} />
           <Route path="/products/:id/status" element={<ChangeStatus />} />
           <Route path="/products/:id/edit" element={<EditProduct />} />
+          <Route path="/products/:id/merge" element={<MergeProduct />} />
           <Route path="/compare" element={<Compare />} />
           <Route path="/compare/new" element={<EditComparison />} />
           <Route path="/compare/:id/edit" element={<EditComparison />} />
@@ -43,6 +46,7 @@ export function App() {
           <Route path="/review/branch" element={<ReviewBranch />} />
           <Route path="/board" element={<Board />} />
           <Route path="/settings" element={<Settings />} />
+          <Route path="/duplicates" element={<Duplicates />} />
           <Route path="*" element={<NotFound />} />
         </Route>
       </Routes>

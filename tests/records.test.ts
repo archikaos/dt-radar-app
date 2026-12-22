@@ -147,7 +147,7 @@ describe('new product', () => {
       id: 'hooli-sketch-and-trace-20260512T080910Z', product: 'hooli-sketch-and-trace', name: 'Hooli Sketch & Trace',
       url: 'https://hooli.example/sketch', trigger_note: 'Seen at a conference', requested_at: '2026-05-12T08:09:10Z', requested_by: 'human',
     });
-    expect(productFile?.content.endsWith('}\n')).toBe(true);
+    expect(productFile?.content?.endsWith('}\n')).toBe(true);
     expect(result.vendors).toHaveLength(1);
   });
 

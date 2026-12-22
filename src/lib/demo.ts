@@ -2,7 +2,7 @@
 // network request and keeps every change in this tab only.
 
 import {
-  demoDossiers, demoIndex, demoNoteBodies, demoNotes, demoPendingBranch, demoPendingDossier, demoProductRecord, demoProducts, demoVendors,
+  demoDossiers, demoIndex, demoMergePlan, demoNoteBodies, demoNotes, demoMigrationMap, demoPendingBranch, demoPendingDossier, demoProductRecord, demoProducts, demoVendors,
 } from '../../fixtures/demo.ts';
 import { config, paths } from '../config.ts';
 import { ConflictError, RepoError } from './client.ts';
@@ -30,6 +30,8 @@ export class DemoClient implements RepoClient {
     }
     for (const [id, dossier] of Object.entries(demoDossiers)) main.set(paths.dossier(id), serializeJson(dossier));
     for (const comparison of demoIndex.comparisons) main.set(paths.comparison(comparison.id), serializeJson(comparison));
+    main.set(paths.mergePlan, serializeJson(demoMergePlan));
+    main.set(paths.migrationMap, serializeJson(demoMigrationMap));
 
     const index = new Map<string, string>();
     index.set(paths.index, JSON.stringify(demoIndex));
@@ -72,7 +74,10 @@ export class DemoClient implements RepoClient {
       })
       .map(file => file.path);
     if (changed.length > 0) throw new ConflictError('the files changed in the repository', changed);
-    for (const file of input.files) main.set(file.path, file.content);
+    for (const file of input.files) {
+      if (file.content === null) main.delete(file.path);
+      else main.set(file.path, file.content);
+    }
     this.#revision += 1;
     return { commitSha: `demo-${this.#revision}` };
   }

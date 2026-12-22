@@ -2,7 +2,7 @@
 // The token is sent only in the Authorization header, never in a URL, and is
 // never logged or put into an error message.
 
-import { config } from '../config.ts';
+import { config, writableOutsideData } from '../config.ts';
 import { ConflictError, RepoError } from './client.ts';
 import type { BranchRef, CommitInput, FileAt, Head, MergeResult, RateLimit, RepoClient } from './client.ts';
 
@@ -130,11 +130,12 @@ export class GitHubClient implements RepoClient {
    * When the branch moved since the caller read it, the touched paths are compared with
    * what the caller saw; a difference is a conflict, otherwise the change is rebuilt on
    * the new head. A rejected fast-forward (422/409) is retried up to `retries` times.
+   * A file with null content is deleted.
    */
   async commitFiles(input: CommitInput): Promise<{ commitSha: string }> {
     for (const file of input.files) {
-      if (!file.path.startsWith('data/') || file.path.includes('..')) {
-        throw new Error(`refusing to write outside data/: ${file.path}`);
+      if (!(file.path.startsWith('data/') || writableOutsideData.includes(file.path)) || file.path.includes('..')) {
+        throw new Error(`refusing to write outside data/ (and the merge plan files): ${file.path}`);
       }
     }
     let checkedAt = input.base.commitSha;
@@ -152,7 +153,10 @@ export class GitHubClient implements RepoClient {
       const tree = await this.#json<{ sha: string }>('POST', '/git/trees', {
         body: {
           base_tree: head.treeSha,
-          tree: input.files.map(file => ({ path: file.path, mode: '100644', type: 'blob', content: file.content })),
+          // A null sha removes the path from the tree.
+          tree: input.files.map(file => (file.content === null
+            ? { path: file.path, mode: '100644', type: 'blob', sha: null }
+            : { path: file.path, mode: '100644', type: 'blob', content: file.content })),
         },
       });
       const commit = await this.#json<{ sha: string }>('POST', '/git/commits', {

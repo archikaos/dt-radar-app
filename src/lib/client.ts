@@ -3,7 +3,8 @@
 
 export interface Head { commitSha: string; treeSha: string }
 export interface FileAt { text: string; sha: string }
-export interface CommitFile { path: string; content: string }
+/** A file to write, or to delete when `content` is null. */
+export interface CommitFile { path: string; content: string | null }
 
 /** The state the caller read before preparing a change. */
 export interface CommitBase {
