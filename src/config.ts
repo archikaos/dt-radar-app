@@ -1,0 +1,37 @@
+// The only place where deployment-specific defaults live. Nothing here is secret.
+
+export const config = {
+  appName: 'Radar',
+  /** Pre-filled on the Connect screen; the user can change both. */
+  defaultOwner: 'archikaos',
+  defaultRepo: 'dt-radar',
+  apiBase: 'https://api.github.com',
+  mainBranch: 'main',
+  indexBranch: 'index',
+  evalBranchPrefix: 'eval/',
+  /** Values written into a new product stub. Each is checked against the taxonomy at runtime. */
+  stub: {
+    status: 'discovered',
+    subtype: 'unclassified',
+    kind: 'software',
+    origin: 'commercial',
+    licenseModel: 'unknown',
+    reason: 'added from the app',
+  },
+  /** Note kinds that show the trial block. */
+  trialKinds: ['trial', 'beta'],
+  acceptReason: 'accepted agent proposal',
+  /** How often the index is re-read while own writes are waiting for it (ms). */
+  indexPollMs: 20000,
+  commitRetries: 3,
+} as const;
+
+export const paths = {
+  index: 'index.json',
+  indexDossier: (id: string) => `dossiers/${id}.json`,
+  product: (id: string) => `data/products/${id}.json`,
+  vendor: (id: string) => `data/vendors/${id}.json`,
+  dossier: (id: string) => `data/dossiers/${id}.json`,
+  evalRequest: (id: string) => `data/eval-requests/${id}.json`,
+  note: (id: string) => `data/notes/${id.slice(0, 4)}/${id}.md`,
+};

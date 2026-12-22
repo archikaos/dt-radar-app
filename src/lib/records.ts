@@ -1,0 +1,426 @@
+// Builders for the records the app writes, and the write actions themselves.
+// Every action is one atomic commit: it reads the touched files at the current
+// head of main, builds the new content, validates it, and commits against what
+// it read (see RepoClient.commitFiles for the conflict rule).
+
+import { config, paths } from '../config.ts';
+import { ConflictError, describeError, RepoError, ValidationError } from './client.ts';
+import type { CommitBase, CommitFile, RepoClient } from './client.ts';
+import { excerpt, serializeFrontMatter, serializeJson } from './frontmatter.ts';
+import { evalRequestId, noteId, slugify, truncateSlug, uniqueId } from './slug.ts';
+import type {
+  EvalRequest, IndexProduct, NoteFrontMatter, Product, Proposed, Relation, Taxonomy, Vendor,
+} from './types.ts';
+import { subtypeIds, validateEvalRequest, validateNoteFrontMatter, validateProduct, validateVendor } from './validators.ts';
+
+export interface WriteContext {
+  taxonomy: Taxonomy;
+  productIds: ReadonlySet<string>;
+  vendorIds: ReadonlySet<string>;
+}
+
+export interface OverlayNote extends NoteFrontMatter { path: string; excerpt: string; body: string }
+
+/** What a write changed, so the UI can show it before the index is rebuilt. */
+export interface WriteResult {
+  commitSha: string;
+  label: string;
+  products: Product[];
+  vendors: Vendor[];
+  notes: OverlayNote[];
+  evalRequests: EvalRequest[];
+}
+
+const DERIVED_KEYS = ['type', 'vendor_name', 'relations_in', 'note_ids', 'comparison_ids', 'dossier', 'eval'] as const;
+
+/** The stored product record, without the fields the index build adds. */
+export function toProductRecord(product: IndexProduct | Product): Product {
+  const copy: Record<string, unknown> = { ...product };
+  for (const key of DERIVED_KEYS) delete copy[key];
+  return copy as unknown as Product;
+}
+
+function pick(preferred: string, allowed: readonly string[] | undefined): string {
+  if (!allowed || allowed.length === 0 || allowed.includes(preferred)) return preferred;
+  return allowed[0] as string;
+}
+
+// ---------- pure builders ----------
+
+export interface NewProductInput {
+  name: string;
+  url?: string;
+  /** Id of an existing vendor, or '' when `newVendorName` is used. */
+  vendorId?: string;
+  newVendorName?: string;
+  newVendorWebsite?: string;
+  triggerNote?: string;
+}
+
+export function buildProductStub(id: string, name: string, vendorId: string, url: string | undefined, date: string, taxonomy: Taxonomy): Product {
+  const statuses = taxonomy.statuses.map(s => s.id);
+  const status = pick(config.stub.status, statuses);
+  const subtypes = [...subtypeIds(taxonomy)];
+  return {
+    id,
+    name,
+    aliases: [],
+    previous_names: [],
+    vendor: vendorId,
+    ...(url ? { website: url } : {}),
+    primary_subtype: pick(config.stub.subtype, subtypes),
+    secondary_subtypes: [],
+    status,
+    status_history: [{ date, from: null, to: status, reason: config.stub.reason }],
+    host_platforms: [],
+    kind: pick(config.stub.kind, taxonomy.enums.kind),
+    origin: pick(config.stub.origin, taxonomy.enums.origin),
+    host_versions: [],
+    license_model: pick(config.stub.licenseModel, taxonomy.enums.license_model),
+    offices: [],
+    relations: [],
+    tags: [],
+    created: date,
+    created_by: 'human',
+  };
+}
+
+export function buildEvalRequest(productId: string, name: string, url: string | undefined, triggerNote: string | undefined, when: Date): EvalRequest {
+  return {
+    id: evalRequestId(productId, when),
+    product: productId,
+    name,
+    ...(url ? { url } : {}),
+    ...(triggerNote ? { trigger_note: triggerNote } : {}),
+    requested_at: when.toISOString().replace(/\.\d{3}Z$/, 'Z'),
+    requested_by: 'human',
+  };
+}
+
+export interface NoteInput {
+  title: string;
+  kind: string;
+  date: string;
+  products: { id: string; relevance: 'primary' | 'mentioned' }[];
+  attendees: string[];
+  trial?: { start: string; end?: string; version_tested?: string; outcome?: string };
+  findings: string[];
+  followUps: string[];
+  quotedPrice?: string;
+  body: string;
+}
+
+export function buildNoteFrontMatter(input: NoteInput, id: string): NoteFrontMatter {
+  const trial = input.trial && input.trial.start
+    ? {
+      start: input.trial.start,
+      ...(input.trial.end ? { end: input.trial.end } : {}),
+      ...(input.trial.version_tested?.trim() ? { version_tested: input.trial.version_tested.trim() } : {}),
+      ...(input.trial.outcome?.trim() ? { outcome: input.trial.outcome.trim() } : {}),
+    }
+    : undefined;
+  return {
+    id,
+    title: input.title.trim(),
+    kind: input.kind,
+    date: input.date,
+    products: input.products,
+    attendees: input.attendees,
+    ...(trial ? { trial } : {}),
+    ...(input.findings.length > 0 ? { findings: input.findings } : {}),
+    ...(input.followUps.length > 0 ? { follow_ups: input.followUps.map(text => ({ text, done: false })) } : {}),
+    ...(input.quotedPrice?.trim() ? { quoted_price: input.quotedPrice.trim() } : {}),
+    created_by: 'human',
+  };
+}
+
+export function applyStatusChange(product: Product, to: string, reason: string, date: string, ref?: string): Product {
+  return {
+    ...product,
+    status: to,
+    status_history: [
+      ...product.status_history,
+      { date, from: product.status, to, reason: reason.trim(), ...(ref?.trim() ? { ref: ref.trim() } : {}) },
+    ],
+  };
+}
+
+export interface BasicsPatch {
+  primary_subtype: string;
+  secondary_subtypes: string[];
+  vendor: string;
+  website: string;
+  aliases: string[];
+  tags: string[];
+  relations: Relation[];
+}
+
+export function applyBasics(product: Product, patch: BasicsPatch): Product {
+  const next: Product = {
+    ...product,
+    primary_subtype: patch.primary_subtype,
+    secondary_subtypes: patch.secondary_subtypes.filter(id => id !== patch.primary_subtype),
+    vendor: patch.vendor,
+    aliases: patch.aliases,
+    tags: patch.tags,
+    relations: patch.relations.map(r => ({ type: r.type, product: r.product, ...(r.note?.trim() ? { note: r.note.trim() } : {}) })),
+  };
+  const website = patch.website.trim();
+  if (website === '') delete next.website;
+  else next.website = website;
+  return next;
+}
+
+export interface ProposalSelection {
+  status: boolean;
+  subtype: boolean;
+  /** Indexes into proposed.related. */
+  related: number[];
+}
+
+/** Apply the ticked agent proposals to a product. Unknown targets and repeats are skipped. */
+export function applyProposals(product: Product, proposed: Proposed, selection: ProposalSelection, date: string, context: WriteContext): Product {
+  let next: Product = { ...product };
+  if (selection.status && proposed.status && proposed.status !== product.status) {
+    next = applyStatusChange(next, proposed.status, config.acceptReason, date);
+  }
+  if (selection.subtype && proposed.primary_subtype) {
+    next.primary_subtype = proposed.primary_subtype;
+    next.secondary_subtypes = (proposed.secondary_subtypes ?? next.secondary_subtypes).filter(id => id !== proposed.primary_subtype);
+  }
+  if (selection.related.length > 0) {
+    const relations = [...next.relations];
+    for (const i of selection.related) {
+      const item = proposed.related?.[i];
+      if (!item || item.product === product.id || !context.productIds.has(item.product)) continue;
+      if (relations.some(r => r.type === item.type && r.product === item.product)) continue;
+      relations.push({ type: item.type, product: item.product, ...(item.note ? { note: item.note } : {}) });
+    }
+    next.relations = relations;
+  }
+  return next;
+}
+
+// ---------- reading before a write ----------
+
+interface Prepared { base: CommitBase; texts: Record<string, string | null> }
+
+async function prepare(client: RepoClient, filePaths: string[]): Promise<Prepared> {
+  const head = await client.getHead();
+  const shas: Record<string, string | null> = {};
+  const texts: Record<string, string | null> = {};
+  for (const path of filePaths) {
+    const file = await client.readFile(path, head.commitSha);
+    shas[path] = file?.sha ?? null;
+    texts[path] = file?.text ?? null;
+  }
+  return { base: { commitSha: head.commitSha, shas }, texts };
+}
+
+function parseProduct(text: string | null, id: string): Product {
+  if (text === null) throw new ValidationError([`product "${id}" is not in the repository`]);
+  try {
+    return JSON.parse(text) as Product;
+  } catch {
+    throw new ValidationError([`the stored file for "${id}" is not valid JSON; fix it in the repository first`]);
+  }
+}
+
+function check(problems: string[]): void {
+  if (problems.length > 0) throw new ValidationError(problems);
+}
+
+function empty(commitSha: string, label: string): WriteResult {
+  return { commitSha, label, products: [], vendors: [], notes: [], evalRequests: [] };
+}
+
+// ---------- actions ----------
+
+export async function changeStatus(
+  client: RepoClient, context: WriteContext,
+  input: { id: string; to: string; reason: string; ref?: string; date: string },
+): Promise<WriteResult> {
+  if (input.reason.trim() === '') throw new ValidationError(['a reason is required']);
+  const path = paths.product(input.id);
+  const prepared = await prepare(client, [path]);
+  const current = parseProduct(prepared.texts[path] ?? null, input.id);
+  if (current.status === input.to) throw new ValidationError([`the status is already "${input.to}"`]);
+  const next = applyStatusChange(current, input.to, input.reason, input.date, input.ref);
+  check(validateProduct(next, { taxonomy: context.taxonomy }));
+  const label = `Status of ${next.name}: ${current.status} to ${input.to}`;
+  const { commitSha } = await client.commitFiles({
+    message: `status: ${input.id} ${current.status} -> ${input.to}`,
+    files: [{ path, content: serializeJson(next) }],
+    base: prepared.base,
+  });
+  return { ...empty(commitSha, label), products: [next] };
+}
+
+export async function editProduct(client: RepoClient, context: WriteContext, id: string, patch: BasicsPatch): Promise<WriteResult> {
+  const path = paths.product(id);
+  const prepared = await prepare(client, [path]);
+  const current = parseProduct(prepared.texts[path] ?? null, id);
+  const next = applyBasics(current, patch);
+  check(validateProduct(next, { taxonomy: context.taxonomy, vendorIds: context.vendorIds, productIds: context.productIds }));
+  const { commitSha } = await client.commitFiles({
+    message: `edit: ${id}`,
+    files: [{ path, content: serializeJson(next) }],
+    base: prepared.base,
+  });
+  return { ...empty(commitSha, `Edited ${next.name}`), products: [next] };
+}
+
+export async function addNote(client: RepoClient, context: WriteContext, input: NoteInput, id: string = noteId(input.date, input.title)): Promise<WriteResult> {
+  const front = buildNoteFrontMatter(input, id);
+  check(validateNoteFrontMatter(front, { taxonomy: context.taxonomy, productIds: context.productIds }));
+  const path = paths.note(id);
+  const content = serializeFrontMatter(front, input.body);
+  const prepared = await prepare(client, [path]);
+  if (prepared.texts[path] !== null) throw new ConflictError('a note with this id already exists; save again', [path]);
+  const { commitSha } = await client.commitFiles({ message: `note: ${id}`, files: [{ path, content }], base: prepared.base });
+  return { ...empty(commitSha, `Note "${front.title}"`), notes: [{ ...front, path, excerpt: excerpt(input.body), body: input.body }] };
+}
+
+export async function createProduct(
+  client: RepoClient, context: WriteContext, input: NewProductInput, now: Date, date: string,
+): Promise<WriteResult> {
+  const name = input.name.trim();
+  const url = input.url?.trim() || undefined;
+  const baseId = truncateSlug(slugify(name), 80);
+  if (baseId === '') throw new ValidationError(['the name needs at least one letter or digit']);
+  const id = uniqueId(baseId, context.productIds);
+
+  let vendorId = input.vendorId ?? '';
+  let newVendor: Vendor | null = null;
+  if (vendorId === '') {
+    const vendorName = input.newVendorName?.trim() ?? '';
+    vendorId = truncateSlug(slugify(vendorName), 80);
+    if (vendorId === '') throw new ValidationError(['choose a vendor or enter a vendor name']);
+    if (!context.vendorIds.has(vendorId)) {
+      const website = input.newVendorWebsite?.trim();
+      newVendor = { id: vendorId, name: vendorName, ...(website ? { website } : {}) };
+    }
+  }
+
+  const product = buildProductStub(id, name, vendorId, url, date, context.taxonomy);
+  const request = buildEvalRequest(id, name, url, input.triggerNote?.trim() || undefined, now);
+  const problems = [
+    ...validateProduct(product, { taxonomy: context.taxonomy, vendorIds: new Set([...context.vendorIds, vendorId]) }),
+    ...(newVendor ? validateVendor(newVendor) : []),
+    ...validateEvalRequest(request),
+  ];
+  check(problems);
+
+  const productPath = paths.product(id);
+  const vendorPath = paths.vendor(vendorId);
+  const requestPath = paths.evalRequest(request.id);
+  const prepared = await prepare(client, [productPath, requestPath, ...(newVendor ? [vendorPath] : [])]);
+  if (prepared.texts[productPath] !== null) {
+    throw new ConflictError(`a product with the id "${id}" already exists in the repository. Reload the index and check for a duplicate.`);
+  }
+  const files: CommitFile[] = [{ path: productPath, content: serializeJson(product) }];
+  const base: CommitBase = { commitSha: prepared.base.commitSha, shas: { [productPath]: null, [requestPath]: prepared.base.shas[requestPath] ?? null } };
+  // The index can lag: when the vendor file appeared in the meantime, keep the stored one.
+  if (newVendor && prepared.texts[vendorPath] === null) {
+    files.push({ path: vendorPath, content: serializeJson(newVendor) });
+    base.shas[vendorPath] = null;
+  } else {
+    newVendor = null;
+  }
+  files.push({ path: requestPath, content: serializeJson(request) });
+
+  const { commitSha } = await client.commitFiles({ message: `new product: ${id} (evaluation requested)`, files, base });
+  return {
+    ...empty(commitSha, `New product ${name}`),
+    products: [product],
+    vendors: newVendor ? [newVendor] : [],
+    evalRequests: [request],
+  };
+}
+
+export interface AcceptInput {
+  branch: string;
+  productId: string;
+  proposed: Proposed;
+  selection: ProposalSelection;
+  date: string;
+}
+
+export interface AcceptResult {
+  write: WriteResult | null;
+  /** Set when the merge succeeded but a later step failed; the branch is then kept. */
+  warning: string | null;
+}
+
+/** Merge the evaluation branch, apply the ticked proposals in a follow-up commit, delete the branch. */
+export async function acceptEvaluation(client: RepoClient, context: WriteContext, input: AcceptInput): Promise<AcceptResult> {
+  if (!input.branch.startsWith(config.evalBranchPrefix)) throw new Error('only evaluation branches can be accepted');
+  let merge;
+  try {
+    merge = await client.merge(config.mainBranch, input.branch, `Accept evaluation of ${input.productId} (${input.branch})`);
+  } catch (err) {
+    if (err instanceof RepoError && err.status === 409) {
+      throw new ConflictError(`the branch ${input.branch} conflicts with ${config.mainBranch} and cannot be merged from here. Nothing was written. Merge it by hand in the repository, or reject it and request the evaluation again.`);
+    }
+    if (err instanceof RepoError && err.status === 404) {
+      throw new ConflictError(`the branch ${input.branch} no longer exists. Nothing was written; reload the review queue.`);
+    }
+    throw err;
+  }
+  const commitSha = merge.sha ?? (await client.getHead()).commitSha;
+  const write: WriteResult = empty(commitSha, `Accepted evaluation of ${input.productId}`);
+
+  // From here on the merge has happened. A failure must not look like "nothing was
+  // accepted": it is reported as a warning and the branch is kept.
+  try {
+    return await afterMerge(client, context, input, write);
+  } catch (err) {
+    return { write, warning: `The evaluation was merged, but a later step failed: ${describeError(err)} The branch was kept; accept again to retry, or finish by hand.` };
+  }
+}
+
+async function afterMerge(client: RepoClient, context: WriteContext, input: AcceptInput, merged: WriteResult): Promise<AcceptResult> {
+  let write = merged;
+  let commitSha = merged.commitSha;
+  const wanted = input.selection.status || input.selection.subtype || input.selection.related.length > 0;
+  if (wanted) {
+    const path = paths.product(input.productId);
+    const prepared = await prepare(client, [path]);
+    const current = parseProduct(prepared.texts[path] ?? null, input.productId);
+    const next = applyProposals(current, input.proposed, input.selection, input.date, context);
+    if (JSON.stringify(next) !== JSON.stringify(current)) {
+      const problems = validateProduct(next, { taxonomy: context.taxonomy });
+      if (problems.length > 0) {
+        return { write, warning: `The evaluation was merged, but the proposals were not applied: ${problems.join('; ')}. The branch was kept.` };
+      }
+      ({ commitSha } = await client.commitFiles({
+        message: `accept: apply proposals to ${input.productId}`,
+        files: [{ path, content: serializeJson(next) }],
+        base: prepared.base,
+      }));
+      write = { ...write, commitSha, products: [next] };
+    }
+  }
+  try {
+    await client.deleteBranch(input.branch);
+  } catch (err) {
+    return { write, warning: `The evaluation was accepted, but the branch ${input.branch} could not be deleted: ${describeError(err)} Reject it from the review queue to remove it.` };
+  }
+  return { write, warning: null };
+}
+
+export async function rejectEvaluation(client: RepoClient, branch: string): Promise<void> {
+  if (!branch.startsWith(config.evalBranchPrefix)) throw new Error('only evaluation branches can be deleted');
+  await client.deleteBranch(branch);
+}
+
+/** Product id named by an evaluation branch: the dossier it changes, else the branch name without its date. */
+export function productIdOfBranch(branch: string, changed: string[]): string | null {
+  for (const file of changed) {
+    const match = /^data\/dossiers\/([a-z0-9-]+)\.json$/.exec(file);
+    if (match?.[1]) return match[1];
+  }
+  const rest = branch.startsWith(config.evalBranchPrefix) ? branch.slice(config.evalBranchPrefix.length) : branch;
+  const id = rest.replace(/-(\d{4}-\d{2}-\d{2}|\d{8})(T?\d{4,6}Z?)?(-\d+)?$/, '');
+  return id === '' ? null : id;
+}

@@ -1,0 +1,364 @@
+// Synthetic data for the demo mode and the tests. Every name, product, vendor,
+// subtype, price and quote in this file is invented.
+
+import type { Dossier, EvalForm, IndexNote, IndexProduct, Product, RadarIndex, Taxonomy, Vendor } from '../src/lib/types.ts';
+
+export const demoTaxonomy: Taxonomy = {
+  version: 1,
+  types: [
+    {
+      id: 'sheets', label: 'Sheets',
+      subtypes: [
+        { id: 'sheet-editor', label: 'Sheet editor', rule: 'Edits tabular sheets as its main job.', comparable: true },
+        { id: 'sheet-addin', label: 'Sheet add-in', rule: 'Extends a sheet editor.', comparable: true },
+      ],
+    },
+    {
+      id: 'rendering', label: 'Rendering',
+      subtypes: [
+        { id: 'still-renderer', label: 'Still renderer', rule: 'Produces still images from a scene.', comparable: true },
+        { id: 'render-queue', label: 'Render queue', rule: 'Schedules render jobs on other machines.', comparable: false },
+      ],
+    },
+    {
+      id: 'unclassified', label: 'Unclassified',
+      subtypes: [{ id: 'unclassified', label: 'Unclassified', rule: 'Not yet assigned to a subtype.', comparable: false }],
+    },
+  ],
+  statuses: [
+    { id: 'discovered', label: 'Discovered', meaning: 'Recorded; no research done.', group: 'pipeline' },
+    { id: 'evaluating', label: 'Evaluating', meaning: 'A trial or review is running.', group: 'pipeline' },
+    { id: 'approved', label: 'Approved', meaning: 'May be used on request.', group: 'in_use' },
+    { id: 'standard', label: 'Standard', meaning: 'Installed for everyone.', group: 'in_use' },
+    { id: 'rejected', label: 'Rejected', meaning: 'Reviewed and turned down.', group: 'closed' },
+    { id: 'retired', label: 'Retired', meaning: 'No longer used.', group: 'closed' },
+  ],
+  enums: {
+    claim_state: ['verified', 'vendor-claim-unverified', 'not-found', 'not-published', 'not-applicable', 'conflicting', 'user-observed', 'not-researched', 'superseded'],
+    source_type: ['own-note', 'legal-page', 'docs-page', 'review-site', 'landing-page'],
+    relation_type: ['similar_to', 'pairs_with', 'extends'],
+    note_kind: ['meeting', 'demo', 'trial', 'other'],
+    host_platform: ['desktop', 'web', 'mobile', 'plugin'],
+    kind: ['software', 'service'],
+    origin: ['commercial', 'open-source'],
+    license_model: ['free', 'subscription', 'perpetual', 'unknown'],
+    cost_unit: ['seat-year', 'one-off', 'unknown'],
+    modality: ['text', 'image'],
+    office: ['north', 'south'],
+  },
+};
+
+export const demoForm: EvalForm = {
+  form_version: '1.0.0',
+  flag_codes: [
+    { code: 'PRICE-NOT-LISTED', default_severity: 'info', meaning: 'No list price is published.' },
+    { code: 'SINGLE-SOURCE', default_severity: 'warn', meaning: 'No independent source was found.' },
+  ],
+  sections: [
+    {
+      id: 'A', key: 'who', label: 'Who makes it', class: 'FACT', required: true,
+      intro: 'Who makes the product.',
+      fields: [
+        { id: 'ident.maker', label: 'Maker', type: 'string', required: true, comparable: false },
+        { id: 'ident.homepage', label: 'Product page', type: 'url', required: true, comparable: false },
+      ],
+    },
+    {
+      id: 'B', key: 'does', label: 'Function summary', class: 'FACT', required: true,
+      fields: [
+        { id: 'func.summary', label: 'Main function', type: 'text', required: true, comparable: true },
+        { id: 'func.formats', label: 'File formats', type: 'list', required: true, comparable: true },
+      ],
+    },
+    {
+      id: 'C', key: 'runs', label: 'Runs where', class: 'FACT', required: true,
+      fields: [
+        { id: 'run.os', label: 'Runs on', type: 'list', required: true, comparable: true },
+        { id: 'run.offline', label: 'Works offline', type: 'enum', required: false, comparable: true },
+      ],
+    },
+    {
+      id: 'H', key: 'price', label: 'Price', class: 'FACT', required: true,
+      fields: [
+        { id: 'cost.list_price', label: 'List price', type: 'object', required: true, comparable: true },
+        { id: 'cost.trial', label: 'Trial offered', type: 'enum', required: false, comparable: false },
+      ],
+    },
+    {
+      id: 'O', key: 'flagged', label: 'Flagged points', class: 'ASSESSMENT', required: true,
+      fields: [{ id: 'flag.list', label: 'Flag list', type: 'list', dossier_path: 'flags', comparable: false }],
+    },
+    {
+      id: 'P', key: 'ask', label: 'Asks', class: 'ASSESSMENT', required: true,
+      fields: [{ id: 'ask.list', label: 'Question list', type: 'list', dossier_path: 'questions', comparable: false }],
+    },
+    {
+      id: 'Q', key: 'recommend', label: 'Recommendation', class: 'ASSESSMENT', required: true,
+      fields: [{ id: 'next.step', label: 'Recommended step', type: 'enum', required: true, comparable: false }],
+    },
+  ],
+};
+
+export const demoVendors: Vendor[] = [
+  { id: 'acme-software', name: 'Acme Software', website: 'https://acme.example' },
+  { id: 'globex-labs', name: 'Globex Labs', website: 'https://globex.example' },
+  { id: 'initech-tools', name: 'Initech Tools' },
+];
+
+const TYPE_OF: Record<string, string> = {
+  'sheet-editor': 'sheets', 'sheet-addin': 'sheets', 'still-renderer': 'rendering', 'render-queue': 'rendering', unclassified: 'unclassified',
+};
+
+function product(partial: Partial<IndexProduct> & Pick<IndexProduct, 'id' | 'name' | 'vendor' | 'primary_subtype' | 'status'>): IndexProduct {
+  return {
+    aliases: [],
+    previous_names: [],
+    secondary_subtypes: [],
+    status_history: [{ date: '2026-01-10', from: null, to: partial.status, reason: 'synthetic record' }],
+    host_platforms: [],
+    kind: 'software',
+    origin: 'commercial',
+    host_versions: [],
+    license_model: 'unknown',
+    offices: [],
+    relations: [],
+    tags: [],
+    created: '2026-01-10',
+    created_by: 'human',
+    type: TYPE_OF[partial.primary_subtype] ?? null,
+    vendor_name: demoVendors.find(v => v.id === partial.vendor)?.name ?? null,
+    relations_in: [],
+    note_ids: [],
+    comparison_ids: [],
+    dossier: null,
+    eval: 'none',
+    ...partial,
+  };
+}
+
+export const demoProducts: IndexProduct[] = [
+  product({
+    id: 'acme-sheets', name: 'Acme Sheets', vendor: 'acme-software', primary_subtype: 'sheet-editor', status: 'approved',
+    aliases: ['Acme Sheets Pro'], website: 'https://acme.example/sheets',
+    status_history: [
+      { date: '2026-01-10', from: null, to: 'discovered', reason: 'synthetic record' },
+      { date: '2026-02-01', from: 'discovered', to: 'evaluating', reason: 'Trial started' },
+      { date: '2026-03-05', from: 'evaluating', to: 'approved', reason: 'Trial passed', ref: '2026-03-02-acme-sheets-demo-a1b2' },
+    ],
+    host_platforms: ['desktop', 'web'], host_versions: ['4', '5'], license_model: 'subscription',
+    cost: { amount: 120, currency: 'USD', unit: 'seat-year', as_of: '2026-03-02', note: '10 seats' },
+    offices: ['north'], tags: ['tables'],
+    relations: [{ type: 'similar_to', product: 'globex-grid' }],
+    relations_in: [{ type: 'extends', product: 'acme-sheets-connector', note: 'Needs version 5' }],
+    note_ids: ['2026-03-02-acme-sheets-demo-a1b2'], comparison_ids: ['sheet-editors'],
+    dossier: {
+      dossier_version: 2, generated_at: '2026-03-01T13:00:00Z',
+      summary: 'Acme Sheets edits tabular sheets in a desktop and a web client. Synthetic record.',
+      counts: { verified: 3, 'vendor-claim-unverified': 2, 'user-observed': 1, 'not-published': 1 }, flags: 1,
+      proposed: { status: 'evaluating' },
+    },
+    eval: 'done',
+    legacy: { old_category: 'Tables', imported: true },
+  }),
+  product({
+    id: 'globex-grid', name: 'Globex Grid', vendor: 'globex-labs', primary_subtype: 'sheet-editor', status: 'evaluating',
+    website: 'https://globex.example/grid',
+    status_history: [
+      { date: '2026-01-12', from: null, to: 'discovered', reason: 'synthetic record' },
+      { date: '2026-04-10', from: 'discovered', to: 'evaluating', reason: 'Trial started' },
+    ],
+    host_platforms: ['web'], license_model: 'free', tags: ['tables'],
+    relations_in: [{ type: 'similar_to', product: 'acme-sheets' }],
+    note_ids: ['2026-04-10-globex-grid-trial-c3d4', '2026-03-02-acme-sheets-demo-a1b2'], comparison_ids: ['sheet-editors'],
+    dossier: {
+      dossier_version: 1, generated_at: '2026-04-01T08:00:00Z',
+      summary: 'Globex Grid is a web sheet editor. Synthetic record.',
+      counts: { verified: 2, 'not-found': 2, conflicting: 1 }, flags: 1, proposed: {},
+    },
+    eval: 'done',
+  }),
+  product({
+    id: 'initech-tabulate', name: 'Initech Tabulate', vendor: 'initech-tools', primary_subtype: 'sheet-editor', status: 'discovered',
+    host_platforms: ['desktop'], license_model: 'perpetual',
+    needs_review: ['Vendor name not confirmed'], comparison_ids: ['sheet-editors'],
+  }),
+  product({
+    id: 'acme-sheets-connector', name: 'Acme Sheets Connector', vendor: 'acme-software', primary_subtype: 'sheet-addin', status: 'standard',
+    host_platforms: ['plugin'], host_versions: ['5'], license_model: 'subscription', offices: ['north', 'south'],
+    relations: [{ type: 'extends', product: 'acme-sheets', note: 'Needs version 5' }],
+  }),
+  product({
+    id: 'globex-render', name: 'Globex Render', vendor: 'globex-labs', primary_subtype: 'still-renderer', status: 'rejected',
+    website: 'https://globex.example/render', host_platforms: ['desktop'], license_model: 'subscription',
+    status_history: [
+      { date: '2026-01-15', from: null, to: 'discovered', reason: 'synthetic record' },
+      { date: '2026-02-20', from: 'discovered', to: 'rejected', reason: 'Does not read the scene format in use' },
+    ],
+  }),
+  product({
+    id: 'initech-lumen', name: 'Initech Lumen', vendor: 'initech-tools', primary_subtype: 'still-renderer', status: 'retired',
+    previous_names: ['Lumen Classic'], host_platforms: ['desktop'], license_model: 'perpetual',
+  }),
+  product({
+    id: 'acme-pixel-queue', name: 'Acme Pixel Queue', vendor: 'acme-software', primary_subtype: 'unclassified', status: 'discovered',
+    website: 'https://acme.example/pixel-queue', created: '2026-05-02', eval: 'queued',
+    status_history: [{ date: '2026-05-02', from: null, to: 'discovered', reason: 'added from the app' }],
+  }),
+];
+
+export const demoNotes: IndexNote[] = [
+  {
+    id: '2026-04-10-globex-grid-trial-c3d4', title: 'Globex Grid trial', kind: 'trial', date: '2026-04-10',
+    products: [{ id: 'globex-grid', relevance: 'primary' }], attendees: [],
+    trial: { start: '2026-04-10', end: '2026-04-24', version_tested: '3.1', outcome: 'Formula support incomplete.' },
+    findings: ['Pivot tables are missing in version 3.1.'],
+    created_by: 'human', path: 'data/notes/2026/2026-04-10-globex-grid-trial-c3d4.md',
+    excerpt: 'Two-week trial with three people. Synthetic note.',
+  },
+  {
+    id: '2026-03-02-acme-sheets-demo-a1b2', title: 'Acme Sheets demo', kind: 'demo', date: '2026-03-02',
+    products: [{ id: 'acme-sheets', relevance: 'primary' }, { id: 'globex-grid', relevance: 'mentioned' }],
+    attendees: ['Pat Example, Acme Software'],
+    findings: ['Import of 10,000 rows took 4 seconds on the demo machine.'],
+    follow_ups: [{ text: 'Ask for a trial licence', done: true }],
+    quoted_price: 'USD 120 per seat per year',
+    created_by: 'human', path: 'data/notes/2026/2026-03-02-acme-sheets-demo-a1b2.md',
+    excerpt: 'The rep showed row import and export. Synthetic note.',
+  },
+];
+
+export const demoNoteBodies: Record<string, string> = {
+  '2026-04-10-globex-grid-trial-c3d4': '## Trial\n\nTwo-week trial with three people. Synthetic note.\n\n- Sharing worked\n- Pivot tables are missing\n',
+  '2026-03-02-acme-sheets-demo-a1b2': '## Demo\n\nThe rep showed row import and export. Synthetic note.\n\n---\n\nSee the [product page](https://acme.example/sheets).\n\n<b>raw html is shown as text</b>\n',
+};
+
+export const demoDossiers: Record<string, Dossier> = {
+  'acme-sheets': {
+    id: 'acme-sheets', form_version: '1.0.0', dossier_version: 2, generated_at: '2026-03-01T13:00:00Z',
+    summary: 'Acme Sheets edits tabular sheets in a desktop and a web client. Synthetic record.',
+    fields: {
+      'ident.maker': { value: 'Acme Software', state: 'verified', as_of: '2026-03-01', claims: ['c-001'] },
+      'ident.homepage': { value: 'https://acme.example/sheets', state: 'verified', as_of: '2026-03-01', claims: [] },
+      'func.summary': { value: 'Edits tabular sheets with formulas', state: 'vendor-claim-unverified', as_of: '2026-03-01', claims: ['c-002'] },
+      'func.formats': { value: ['csv', 'xlsx'], state: 'verified', as_of: '2026-03-01', claims: ['c-003'] },
+      'run.os': { value: ['Windows', 'macOS'], state: 'vendor-claim-unverified', as_of: '2026-03-01', claims: ['c-003'] },
+      'run.offline': { value: 'yes', state: 'user-observed', as_of: '2026-03-02', claims: [] },
+      'cost.list_price': { value: null, state: 'not-published', as_of: '2026-03-01', claims: [], searched: ['"Acme Sheets" pricing'] },
+    },
+    assessments: {
+      'next.step': { value: 'run-trial', rationale: 'Pricing is not published; a trial shows whether import speed holds.', based_on: ['c-002'], assessed_by: 'agent', assessed_on: '2026-03-01' },
+    },
+    claims: [
+      { id: 'c-001', field: 'ident.maker', statement: 'Acme Sheets is published by Acme Software.', state: 'verified', source: 's-001', quote: 'Acme Sheets is a product of Acme Software.', confidence: 'high', as_of: '2026-03-01', perishable: false },
+      { id: 'c-002', field: 'func.summary', statement: 'The product edits tabular sheets.', state: 'vendor-claim-unverified', source: 's-002', quote: 'Edit sheets in rows and columns.', confidence: 'medium', as_of: '2026-03-01', perishable: false },
+      { id: 'c-003', field: 'func.formats', statement: 'The product reads and writes csv and xlsx files.', state: 'verified', source: 's-002', quote: 'Open and save .csv and .xlsx files on Windows and macOS.', confidence: 'high', as_of: '2026-03-01', perishable: true, verifier: { verdict: 'supported', note: 'Quote found in the cached page.' } },
+    ],
+    sources: [
+      { id: 's-001', url: 'https://acme.example/legal/terms', title: 'Terms of service', publisher: 'Acme Software', source_type: 'legal-page', retrieved: '2026-03-01', published: 'unknown', access: 'public' },
+      { id: 's-002', url: 'https://acme.example/docs', title: 'Documentation', publisher: 'Acme Software', source_type: 'docs-page', retrieved: '2026-03-01', published: '2026-02-01', access: 'public' },
+    ],
+    flags: [{ code: 'PRICE-NOT-LISTED', severity: 'info', text: 'No list price is published.', claims: [], fields: ['cost.list_price'] }],
+    questions: [{ text: 'What is the price per seat for 10 seats?', field: 'cost.list_price' }],
+    proposed: { status: 'evaluating' },
+    run: { request_id: 'acme-sheets-20260301T120000Z', model: 'fixture-model', searches: 3, fetches: 2 },
+  },
+  'globex-grid': {
+    id: 'globex-grid', form_version: '1.0.0', dossier_version: 1, generated_at: '2026-04-01T08:00:00Z',
+    summary: 'Globex Grid is a web sheet editor. Synthetic record.',
+    fields: {
+      'ident.maker': { value: 'Globex Labs', state: 'verified', as_of: '2026-04-01', claims: ['c-001'] },
+      'func.summary': { value: 'Edits tabular sheets in a browser', state: 'verified', as_of: '2026-04-01', claims: ['c-001'] },
+      'func.formats': { value: ['csv'], state: 'conflicting', as_of: '2026-04-01', claims: ['c-001'] },
+      'run.os': { value: [], state: 'not-found', as_of: '2026-04-01', claims: [], searched: ['"Globex Grid" system requirements'] },
+      'cost.list_price': { value: { tier: 'Team', amount: 0, currency: 'USD', period: 'year' }, state: 'not-found', as_of: '2026-04-01', claims: [] },
+    },
+    assessments: {},
+    claims: [
+      { id: 'c-001', field: 'func.summary', statement: 'Globex Grid is a browser sheet editor by Globex Labs.', state: 'verified', source: 's-001', quote: 'Globex Grid by Globex Labs runs in your browser.', confidence: 'high', as_of: '2026-04-01', perishable: false },
+    ],
+    sources: [
+      { id: 's-001', url: 'https://reviews.example/globex-grid', title: 'Globex Grid review', publisher: 'Example Reviews', source_type: 'review-site', retrieved: '2026-04-01', published: '2026-03-15', access: 'public' },
+    ],
+    flags: [{ code: 'SINGLE-SOURCE', severity: 'warn', text: 'Only one independent source was found.', claims: ['c-001'], fields: [] }],
+    questions: [],
+    proposed: {},
+    run: { model: 'fixture-model', searches: 2, fetches: 1 },
+  },
+};
+
+export const demoPendingBranch = 'eval/acme-pixel-queue-2026-05-03';
+
+export const demoPendingDossier: Dossier = {
+  id: 'acme-pixel-queue', form_version: '1.0.0', dossier_version: 1, generated_at: '2026-05-03T09:30:00Z',
+  summary: 'Acme Pixel Queue schedules render jobs on other machines. Synthetic record.',
+  fields: {
+    'ident.maker': { value: 'Acme Software', state: 'verified', as_of: '2026-05-03', claims: ['c-001'] },
+    'func.summary': { value: 'Schedules render jobs', state: 'vendor-claim-unverified', as_of: '2026-05-03', claims: ['c-001'] },
+  },
+  assessments: {
+    'next.step': { value: 'ask-for-demo', rationale: 'Only vendor pages were found.', based_on: ['c-001'], assessed_by: 'agent', assessed_on: '2026-05-03' },
+  },
+  claims: [
+    { id: 'c-001', field: 'func.summary', statement: 'The product schedules render jobs.', state: 'vendor-claim-unverified', source: 's-001', quote: 'Queue render jobs across machines.', confidence: 'medium', as_of: '2026-05-03', perishable: false },
+  ],
+  sources: [
+    { id: 's-001', url: 'https://acme.example/pixel-queue', title: 'Pixel Queue', publisher: 'Acme Software', source_type: 'landing-page', retrieved: '2026-05-03', published: 'unknown', access: 'public' },
+  ],
+  flags: [{ code: 'SINGLE-SOURCE', severity: 'warn', text: 'No independent source was found.', claims: [], fields: [] }],
+  questions: [{ text: 'Which renderers can the queue drive?' }],
+  proposed: {
+    status: 'evaluating',
+    primary_subtype: 'render-queue',
+    related: [{ product: 'globex-render', type: 'pairs_with', note: 'Queues jobs for a renderer' }],
+  },
+  run: { request_id: 'acme-pixel-queue-20260502T100000Z', model: 'fixture-model' },
+};
+
+export const demoIndex: RadarIndex = {
+  index_schema: 1,
+  built_from: 'demo-0',
+  built_at: '2026-05-03T10:00:00Z',
+  build_status: 'ok',
+  errors: [],
+  taxonomy: demoTaxonomy,
+  form: demoForm,
+  vendors: demoVendors,
+  products: demoProducts,
+  notes: demoNotes,
+  comparisons: [
+    {
+      id: 'sheet-editors', title: 'Sheet editors', subtype: 'sheet-editor', status: 'active',
+      products: ['acme-sheets', 'globex-grid', 'initech-tabulate'],
+      rows: [
+        {
+          feature: 'Pivot tables', group: 'Tables',
+          cells: {
+            'acme-sheets': { value: true, state: 'user-observed', source: '2026-03-02-acme-sheets-demo-a1b2' },
+            'globex-grid': { value: false, state: 'user-observed', source: '2026-04-10-globex-grid-trial-c3d4' },
+            'initech-tabulate': { value: null, state: 'not-researched' },
+          },
+        },
+        {
+          feature: 'Reads csv', group: 'Files',
+          cells: {
+            'acme-sheets': { value: true, state: 'verified', source: 'acme-sheets#c-003' },
+            'globex-grid': { value: true, state: 'verified', source: 'https://reviews.example/globex-grid' },
+            'initech-tabulate': { value: true, state: 'verified' },
+          },
+        },
+      ],
+    },
+  ],
+  eval_requests: [
+    { id: 'acme-sheets-20260301T120000Z', product: 'acme-sheets', name: 'Acme Sheets', requested_at: '2026-03-01T12:00:00Z', requested_by: 'human', path: 'data/eval-requests/acme-sheets-20260301T120000Z.json', state: 'done' },
+    { id: 'acme-pixel-queue-20260502T100000Z', product: 'acme-pixel-queue', name: 'Acme Pixel Queue', url: 'https://acme.example/pixel-queue', trigger_note: 'Seen in a webinar', requested_at: '2026-05-02T10:00:00Z', requested_by: 'human', path: 'data/eval-requests/acme-pixel-queue-20260502T100000Z.json', state: 'queued' },
+  ],
+};
+
+/** A product record as stored on main (without the fields the index build adds). */
+export function demoProductRecord(id: string): Product {
+  const found = demoProducts.find(p => p.id === id);
+  if (!found) throw new Error(`no demo product ${id}`);
+  const { type: _t, vendor_name: _v, relations_in: _r, note_ids: _n, comparison_ids: _c, dossier: _d, eval: _e, ...record } = found;
+  return record;
+}
