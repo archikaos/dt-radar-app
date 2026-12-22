@@ -38,7 +38,7 @@ export const paths = {
   /** Duplicate review list written by the migration; entries are marked when decided. */
   mergePlan: 'migration/merge-plan.json',
   /** Migration source row -> product id; rows of a merged product are pointed at the kept one. */
-  migrationMap: 'migration/notion-map.json',
+  migrationMap: 'migration/source-map.json',
 };
 
 /** Paths outside data/ that a write may touch: the two migration files a merge updates. */
