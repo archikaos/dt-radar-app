@@ -5,15 +5,17 @@
 //
 // Ids never change, so a merge keeps one record (the "kept" product) and removes the others. Everything
 // that pointed at a removed product is pointed at the kept one: relations on other products, note front
-// matter, comparison-set columns and claim references. The removed records are kept inside the kept
+// matter, capture front matter, timelines, comparison-set columns and claim references. The removed records are kept inside the kept
 // product's legacy.merged_from, so nothing about them is lost and old eval requests still resolve.
 
-import { parseFrontMatter, serializeFrontMatter } from './frontmatter.ts';
+import { parseFrontMatter, replaceFrontMatter, serializeFrontMatter } from './frontmatter.ts';
 import { nameKey } from './slug.ts';
-import type { Comparison, ComparisonCell, NoteFrontMatter, Product, Relation } from './types.ts';
+import type { CaptureFrontMatter, Comparison, ComparisonCell, NoteFrontMatter, Product, Relation, UpdateEntry, UpdatesFile } from './types.ts';
 
 export interface RecordFile<T> { path: string; stem: string; data: T }
 export interface NoteFile extends RecordFile<NoteFrontMatter> { body: string }
+/** A capture with the whole file text, so its front matter can be replaced without touching the text. */
+export interface CaptureFile extends RecordFile<CaptureFrontMatter> { text: string }
 /** A dossier as stored; only the id, version, date and proposed cells are read. */
 export type DossierRecord = Record<string, unknown> & { dossier_version?: number; generated_at?: string };
 
@@ -23,6 +25,8 @@ export interface MergeRepo {
   notes: NoteFile[];
   comparisons: RecordFile<Comparison>[];
   dossiers: RecordFile<DossierRecord>[];
+  captures: CaptureFile[];
+  updates: RecordFile<UpdatesFile>[];
 }
 
 export interface MergedRecord {
@@ -224,6 +228,28 @@ export function mergeProducts(repo: MergeRepo, keepId: string, removeIds: string
     report.push(`note ${note.data.id}: attached to ${keepId}`);
   }
 
+  // --- captures and timelines ----------------------------------------------
+  for (const capture of repo.captures) {
+    if (!Array.isArray(capture.data.products) || !capture.data.products.some(id => gone.has(id))) continue;
+    const products = [...new Set(capture.data.products.map(target))];
+    // Front matter only: the text of a capture stays exactly as it was received.
+    changes.set(capture.path, replaceFrontMatter(capture.text, { ...capture.data, products }));
+    report.push(`capture ${capture.data.id}: filed under ${keepId}`);
+  }
+  const movedUpdates = repo.updates.filter(u => gone.has(u.stem));
+  if (movedUpdates.length > 0) {
+    // Entries of the removed products continue the kept timeline's numbering, oldest record first.
+    const kept = repo.updates.find(u => u.stem === keepId);
+    const entries: UpdateEntry[] = [...(kept?.data.entries ?? [])];
+    let next = Math.max(0, ...entries.map(e => Number(/^u-(\d+)$/.exec(e.id)?.[1] ?? 0))) + 1;
+    for (const file of movedUpdates) {
+      for (const entry of file.data.entries) entries.push({ ...entry, id: `u-${String(next++).padStart(3, '0')}` });
+      changes.set(file.path, null);
+      report.push(`timeline of ${file.stem}: ${file.data.entries.length} entr${file.data.entries.length === 1 ? 'y' : 'ies'} moved to ${keepId}`);
+    }
+    changes.set(`data/updates/${keepId}.json`, json({ id: keepId, entries }));
+  }
+
   // --- comparison sets ----------------------------------------------------
   const renameSource = (source: string | undefined): string | undefined => {
     if (!source) return source;
@@ -286,11 +312,11 @@ export function mergedIds(products: Product[]): Map<string, string> {
 export type FileTexts = Record<string, string | null>;
 
 /**
- * Parse file contents into a MergeRepo: data/products/*.json, data/notes/**.md, data/comparisons/*.json
- * and data/dossiers/*.json. Throws with the path when a file cannot be parsed.
+ * Parse file contents into a MergeRepo: data/products/*.json, data/notes/**.md, data/comparisons/*.json,
+ * data/dossiers/*.json, data/captures/**.md and data/updates/*.json. Throws with the path when a file cannot be parsed.
  */
 export function repoFromTexts(texts: FileTexts): MergeRepo {
-  const repo: MergeRepo = { products: [], notes: [], comparisons: [], dossiers: [] };
+  const repo: MergeRepo = { products: [], notes: [], comparisons: [], dossiers: [], captures: [], updates: [] };
   for (const [path, text] of Object.entries(texts)) {
     if (text === null) continue;
     const stem = stemOf(path);
@@ -298,6 +324,11 @@ export function repoFromTexts(texts: FileTexts): MergeRepo {
       if (/^data\/products\/[^/]+\.json$/.test(path)) repo.products.push({ path, stem, data: JSON.parse(text) as Product });
       else if (/^data\/comparisons\/[^/]+\.json$/.test(path)) repo.comparisons.push({ path, stem, data: JSON.parse(text) as Comparison });
       else if (/^data\/dossiers\/[^/]+\.json$/.test(path)) repo.dossiers.push({ path, stem, data: JSON.parse(text) as DossierRecord });
+      else if (/^data\/updates\/[^/]+\.json$/.test(path)) {
+        const data = JSON.parse(text) as UpdatesFile;
+        if (data === null || typeof data !== 'object' || !Array.isArray(data.entries)) throw new Error('it has no list of entries');
+        repo.updates.push({ path, stem, data });
+      } else if (/^data\/captures\/.+\.md$/.test(path)) repo.captures.push({ path, stem, data: parseFrontMatter<CaptureFrontMatter>(text).front, text });
       else if (/^data\/notes\/.+\.md$/.test(path)) {
         const parsed = parseFrontMatter<NoteFrontMatter>(text);
         repo.notes.push({ path, stem, data: parsed.front, body: parsed.body });

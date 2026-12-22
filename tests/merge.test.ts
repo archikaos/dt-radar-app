@@ -13,7 +13,9 @@ import type { PlanEntry } from '../src/lib/merge.ts';
 import { applyOverlay } from '../src/lib/overlay.ts';
 import { commitMerge, declineMerge, mergeProductsNow, previewMerge, readMergePlan } from '../src/lib/records.ts';
 import type { WriteContext } from '../src/lib/records.ts';
-import type { Comparison, NoteFrontMatter, Product } from '../src/lib/types.ts';
+import { inboxOf, timelineOf } from '../src/lib/timeline.ts';
+import type { CaptureFrontMatter, Comparison, NoteFrontMatter, Product, UpdateEntry, UpdatesFile } from '../src/lib/types.ts';
+import { validateUpdatesFile } from '../src/lib/validators.ts';
 
 const DATE = '2026-12-22';
 
@@ -185,6 +187,74 @@ describe('mergeProducts (port)', () => {
   });
 });
 
+describe('mergeProducts: captures and timelines', () => {
+  const CAPTURE = 'data/captures/2026/2026-05-02-addin-news-a1b2.md';
+  const OTHER = 'data/captures/2026/2026-05-03-grid-news-c3d4.md';
+  const BODY = '\n\r\nAdd-in news  \n\n---\nThe add-in reads csv files from version 2.\t\n\n\n';
+  const front = (id: string, products: string[]): CaptureFrontMatter => ({
+    id, date: id.slice(0, 10), received: `${id.slice(0, 10)}T08:00:00Z`, channel: 'manual', origin: 'newsletter', subject: 'Synthetic news', products, triage: 'filed',
+  });
+  const captureText = (id: string, products: string[]) => `---\n${JSON.stringify(front(id, products), null, 2)}\n---${BODY}`;
+  const entry = (id: string, statement: string): UpdateEntry => ({
+    id, date: '2026-05-01', recorded: '2026-05-02', type: 'feature', statement, quote: 'The add-in reads csv files from version 2.',
+    capture: '2026-05-02-addin-news-a1b2', state: 'vendor-claim',
+  });
+  const timeline = (id: string, entries: UpdateEntry[]) => serializeJson({ id, entries });
+  const extra = () => ({
+    [CAPTURE]: captureText('2026-05-02-addin-news-a1b2', ['acme-sheets-addin', 'acme-sheets', 'globex-grid']),
+    [OTHER]: captureText('2026-05-03-grid-news-c3d4', ['globex-grid']),
+    'data/updates/acme-sheets-addin.json': timeline('acme-sheets-addin', [entry('u-001', 'Addin one.'), { ...entry('u-002', 'Addin two.'), promised: true, retracted: { on: '2026-05-05', reason: 'Wrong' } }]),
+  });
+
+  it('files the captures of the removed product under the kept one and leaves their text alone', () => {
+    const result = mergeProducts(repoFromTexts(files(extra())), 'acme-sheets', ['acme-sheets-addin'], DATE);
+    const text = result.changes.get(CAPTURE) as string;
+    expect(parseFrontMatter<CaptureFrontMatter>(text).front).toEqual(front('2026-05-02-addin-news-a1b2', ['acme-sheets', 'globex-grid']));
+    expect(text.endsWith(`---${BODY}`)).toBe(true);
+    expect(result.changes.has(OTHER)).toBe(false);
+    expect(result.report).toContain('capture 2026-05-02-addin-news-a1b2: filed under acme-sheets');
+  });
+
+  it('creates the kept timeline from the removed one when the kept product had none', () => {
+    const result = mergeProducts(repoFromTexts(files(extra())), 'acme-sheets', ['acme-sheets-addin'], DATE);
+    expect(result.changes.get('data/updates/acme-sheets-addin.json')).toBeNull();
+    const text = result.changes.get('data/updates/acme-sheets.json') as string;
+    const moved = parse(text) as UpdatesFile;
+    expect(text).toBe(`${JSON.stringify(moved, null, 2)}\n`);
+    expect(Object.keys(moved)).toEqual(['id', 'entries']);
+    expect(moved.id).toBe('acme-sheets');
+    expect(moved.entries).toEqual([entry('u-001', 'Addin one.'), { ...entry('u-002', 'Addin two.'), promised: true, retracted: { on: '2026-05-05', reason: 'Wrong' } }]);
+    expect(result.report).toContain('timeline of acme-sheets-addin: 2 entries moved to acme-sheets');
+  });
+
+  it('appends to an existing kept timeline and continues its numbering', () => {
+    const kept = timeline('acme-sheets', [entry('u-001', 'Kept one.'), entry('u-007', 'Kept seven.')]);
+    const grid = timeline('globex-grid', [entry('u-001', 'Grid one.')]);
+    const texts = files({ ...extra(), 'data/updates/acme-sheets.json': kept, 'data/updates/globex-grid.json': grid });
+    const result = mergeProducts(repoFromTexts(texts), 'acme-sheets', ['acme-sheets-addin', 'globex-grid'], DATE);
+    const moved = parse(result.changes.get('data/updates/acme-sheets.json')) as UpdatesFile;
+    expect(moved.entries.map(e => [e.id, e.statement])).toEqual([
+      ['u-001', 'Kept one.'], ['u-007', 'Kept seven.'], ['u-008', 'Addin one.'], ['u-009', 'Addin two.'], ['u-010', 'Grid one.'],
+    ]);
+    expect(moved.entries[3]?.retracted).toEqual({ on: '2026-05-05', reason: 'Wrong' });
+    expect(validateUpdatesFile(moved)).toEqual([]);
+    expect(result.changes.get('data/updates/acme-sheets-addin.json')).toBeNull();
+    expect(result.changes.get('data/updates/globex-grid.json')).toBeNull();
+    expect(parseFrontMatter<CaptureFrontMatter>(result.changes.get(CAPTURE) as string).front.products).toEqual(['acme-sheets']);
+    expect(parseFrontMatter<CaptureFrontMatter>(result.changes.get(OTHER) as string).front.products).toEqual(['acme-sheets']);
+  });
+
+  it('leaves the kept timeline untouched when no removed product has one', () => {
+    const texts = files({ [OTHER]: captureText('2026-05-03-grid-news-c3d4', ['globex-grid']), 'data/updates/acme-sheets.json': timeline('acme-sheets', [entry('u-001', 'Kept one.')]) });
+    const result = mergeProducts(repoFromTexts(texts), 'acme-sheets', ['acme-sheets-addin'], DATE);
+    expect([...result.changes.keys()].some(path => path.startsWith('data/updates/') || path.startsWith('data/captures/'))).toBe(false);
+  });
+
+  it('names a timeline file that cannot be read', () => {
+    expect(() => repoFromTexts(files({ 'data/updates/acme-sheets.json': '{"id":"acme-sheets"}' }))).toThrow('data/updates/acme-sheets.json could not be read');
+  });
+});
+
 describe('merge plan (port)', () => {
   const plan: PlanEntry[] = [
     { kind: 'near_duplicate', products: ['globex-grid', 'globex-tabulate'], proposal: 'Probably one product.', applied: false },
@@ -278,6 +348,57 @@ describe('previewMerge and commitMerge', () => {
     expect(kept?.note_ids).toHaveLength(2);
     expect(shown.comparisons.find(c => c.id === 'sheet-editors')?.products).toEqual(['acme-sheets', 'initech-tabulate']);
     expect(shown.notes.find(n => n.id === '2026-04-10-globex-grid-trial-c3d4')?.products).toEqual([{ id: 'initech-tabulate', relevance: 'primary' }]);
+  });
+
+  it('moves the timeline and the captures of the removed product in the same commit', async () => {
+    const { client, commits } = recording();
+    const capturePath = 'data/captures/2026/2026-04-20-acme-sheets-4-2-a1b2.md';
+    const before = (await read(client, capturePath)) as string;
+    const preview = await previewMerge(client, context, demoIndex, { keep: 'globex-grid', removes: ['acme-sheets'], date: DATE });
+    expect(preview.errors).toEqual([]);
+    expect(preview.report).toContain('timeline of acme-sheets: 3 entries moved to globex-grid');
+    expect(preview.report).toContain('capture 2026-04-20-acme-sheets-4-2-a1b2: filed under globex-grid');
+    expect(preview.files.find(f => f.path === 'data/updates/acme-sheets.json')?.content).toBeNull();
+    expect(preview.files.some(f => f.path === 'data/updates/globex-grid.json' && f.content !== null)).toBe(true);
+    expect(preview.files.some(f => f.path === capturePath && f.content !== null)).toBe(true);
+    // The capture nobody was assigned to is not read or written.
+    expect(preview.files.some(f => f.path.includes('offline-mode-rumour'))).toBe(false);
+
+    const result = await commitMerge(client, preview);
+    expect(commits).toHaveLength(1);
+    expect(await read(client, 'data/updates/acme-sheets.json')).toBeNull();
+    const moved = parse(await read(client, 'data/updates/globex-grid.json')) as UpdatesFile;
+    expect(moved.id).toBe('globex-grid');
+    expect(moved.entries.map(e => e.id)).toEqual(['u-001', 'u-002', 'u-003']);
+    expect(moved.entries.map(e => e.type)).toEqual(['release', 'pricing', 'roadmap']);
+    const after = (await read(client, capturePath)) as string;
+    expect(parseFrontMatter<CaptureFrontMatter>(after).front.products).toEqual(['globex-grid']);
+    expect(after.slice(after.indexOf('\n---', 3))).toBe(before.slice(before.indexOf('\n---', 3)));
+
+    // The overlay shows the kept product with the timeline and the capture before the index is rebuilt.
+    const shown = applyOverlay(demoIndex, [{ ...result, at: '2026-12-22T00:00:00Z' }]);
+    const kept = shown.products.find(p => p.id === 'globex-grid');
+    expect(timelineOf(kept as NonNullable<typeof kept>).map(e => e.id)).toEqual(['u-002', 'u-003', 'u-001']);
+    expect(kept?.capture_ids).toEqual(['2026-04-20-acme-sheets-4-2-a1b2']);
+    expect(shown.captures.find(c => c.id === '2026-04-20-acme-sheets-4-2-a1b2')?.products).toEqual(['globex-grid']);
+    expect(inboxOf(shown)).toHaveLength(1);
+  });
+
+  it('reads the timeline from the repository, not from the index', async () => {
+    const { client } = recording();
+    const path = 'data/updates/acme-sheets.json';
+    const file = await client.readFile(path, 'main');
+    const stored = parse(file?.text) as UpdatesFile;
+    const head = await client.getHead();
+    // A fourth entry that the loaded index does not list yet.
+    await client.commitFiles({
+      message: 'synthetic: one more entry',
+      files: [{ path, content: serializeJson({ ...stored, entries: [...stored.entries, { ...stored.entries[0], id: 'u-004', statement: 'Recorded after the index was built.' }] }) }],
+      base: { commitSha: head.commitSha, shas: { [path]: file?.sha ?? null } },
+    });
+    const { write } = await mergeProductsNow(client, context, demoIndex, { keep: 'globex-grid', removes: ['acme-sheets'], date: DATE });
+    expect(write).not.toBeNull();
+    expect((parse(await read(client, 'data/updates/globex-grid.json')) as UpdatesFile).entries.map(e => e.statement).at(-1)).toBe('Recorded after the index was built.');
   });
 
   it('works without a merge plan or migration map', async () => {

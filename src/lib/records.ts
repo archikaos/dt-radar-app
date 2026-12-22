@@ -743,7 +743,8 @@ function introduced(before: string[], after: string[]): string[] {
 /**
  * Read every file a merge touches at the head of main, build the merge and check it. Which files are
  * touched comes from the index (with own pending writes): products with a relation to a removed product,
- * notes and comparison sets that name one. Their content is read from the repository, not the index.
+ * notes, captures and comparison sets that name one, and the timelines of the kept and removed products.
+ * Their content is read from the repository, not the index.
  * The result is checked with the app's validators; only problems the merge introduces count.
  */
 export async function previewMerge(client: RepoClient, context: WriteContext, index: RadarIndex, input: MergeInput): Promise<MergePreview> {
@@ -762,7 +763,10 @@ export async function previewMerge(client: RepoClient, context: WriteContext, in
   const notePaths = index.notes.filter(note => note.products.some(p => gone.has(p.id))).map(note => note.path);
   const setPaths = index.comparisons.filter(set => set.products.some(id => gone.has(id))).map(set => paths.comparison(set.id));
   const dossierPaths = [input.keep, ...removes].map(paths.dossier);
-  const prepared = await prepare(client, [...productPaths, ...notePaths, ...setPaths, ...dossierPaths, paths.mergePlan, paths.migrationMap]);
+  const capturePaths = index.captures.filter(capture => capture.products.some(id => gone.has(id))).map(capture => capture.path);
+  // A timeline file exists only for a product that has updates; a missing one reads as null.
+  const updatePaths = [input.keep, ...removes].map(paths.update);
+  const prepared = await prepare(client, [...new Set([...productPaths, ...notePaths, ...setPaths, ...dossierPaths, ...capturePaths, ...updatePaths, paths.mergePlan, paths.migrationMap])]);
   const texts = prepared.texts;
 
   // The plan entry is checked first, as in the CLI: a decided entry is not merged again.
@@ -812,7 +816,7 @@ export async function previewMerge(client: RepoClient, context: WriteContext, in
   const write: MergePreview['write'] = {
     label: `Merged ${removes.join(', ')} into ${input.keep}`,
     products: [], vendors: [], notes: [], evalRequests: [], comparisons: [],
-    removedProducts: removes, removedComparisons: [], dossierMoves: {},
+    removedProducts: removes, removedComparisons: [], dossierMoves: {}, updates: [], captures: [],
   };
   const old = (path: string) => texts[path] ?? null;
   const parseOld = (path: string): unknown => { const text = old(path); if (text === null) return null; try { return JSON.parse(text); } catch { return null; } };
@@ -849,6 +853,23 @@ export async function previewMerge(client: RepoClient, context: WriteContext, in
       );
       errors.push(...problems.map(problem => `${path}: ${problem}`));
       write.notes.push({ ...next.front, path, excerpt: excerpt(next.body), body: next.body });
+    } else if (path.startsWith('data/updates/')) {
+      const next = JSON.parse(content) as UpdatesFile;
+      const before = parseOld(path);
+      const problems = introduced(before === null ? [] : validateUpdatesFile(before, { taxonomy: context.taxonomy }), validateUpdatesFile(next, { taxonomy: context.taxonomy }));
+      errors.push(...problems.map(problem => `${path}: ${problem}`));
+      write.updates?.push(next);
+    } else if (path.startsWith('data/captures/')) {
+      const next = parseFrontMatter<CaptureFrontMatter>(content).front;
+      const beforeText = old(path);
+      let before: unknown = null;
+      if (beforeText !== null) { try { before = parseFrontMatter(beforeText).front; } catch { before = null; } }
+      const problems = introduced(
+        before === null ? [] : validateCaptureFrontMatter(before, { taxonomy: context.taxonomy, productIds: idsBefore }),
+        validateCaptureFrontMatter(next, { taxonomy: context.taxonomy, productIds: idsAfter }),
+      );
+      errors.push(...problems.map(problem => `${path}: ${problem}`));
+      write.captures?.push(next);
     } else if (path.startsWith('data/dossiers/')) {
       const from = removes.find(id => result.changes.get(paths.dossier(id)) === null && old(paths.dossier(id)) !== null);
       if (from && path === paths.dossier(input.keep) && old(path) === null) (write.dossierMoves as Record<string, string>)[from] = input.keep;
