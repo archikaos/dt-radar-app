@@ -1,7 +1,7 @@
 // Synthetic data for the demo mode and the tests. Every name, product, vendor,
 // subtype, price and quote in this file is invented.
 
-import type { Dossier, EvalForm, IndexNote, IndexProduct, Product, RadarIndex, Taxonomy, Vendor } from '../src/lib/types.ts';
+import type { Comparison, Dossier, EvalForm, IndexNote, IndexProduct, Product, RadarIndex, Taxonomy, Vendor } from '../src/lib/types.ts';
 
 export const demoTaxonomy: Taxonomy = {
   version: 1,
@@ -45,6 +45,18 @@ export const demoTaxonomy: Taxonomy = {
     cost_unit: ['seat-year', 'one-off', 'unknown'],
     modality: ['text', 'image'],
     office: ['north', 'south'],
+    studio: ['education', 'healthcare', 'workplace', 'civic'],
+    adoption_scope: ['project', 'studio', 'discipline', 'firm'],
+    requirement: ['current', 'requested', 'elevated'],
+    promise_basis: ['contract', 'roadmap', 'beta'],
+  },
+  scoring: {
+    rubric: [
+      { score: 0, label: 'No capability' },
+      { score: 1, label: 'Limited capability' },
+      { score: 2, label: 'Acceptable capability' },
+      { score: 3, label: 'Excellent capability' },
+    ],
   },
 };
 
@@ -130,6 +142,7 @@ function product(partial: Partial<IndexProduct> & Pick<IndexProduct, 'id' | 'nam
     relations_in: [],
     note_ids: [],
     comparison_ids: [],
+    evaluated_via: [],
     dossier: null,
     eval: 'none',
     ...partial,
@@ -140,6 +153,8 @@ export const demoProducts: IndexProduct[] = [
   product({
     id: 'acme-sheets', name: 'Acme Sheets', vendor: 'acme-software', primary_subtype: 'sheet-editor', status: 'approved',
     aliases: ['Acme Sheets Pro'], website: 'https://acme.example/sheets',
+    summary: 'Edits tabular sheets with formulas and pivot tables in a desktop and a web client. Imports and exports csv and xlsx files.',
+    studios: ['education', 'healthcare'], adoption_scope: 'studio', evaluated_via: ['demo'],
     status_history: [
       { date: '2026-01-10', from: null, to: 'discovered', reason: 'synthetic record' },
       { date: '2026-02-01', from: 'discovered', to: 'evaluating', reason: 'Trial started' },
@@ -150,7 +165,7 @@ export const demoProducts: IndexProduct[] = [
     offices: ['north'], tags: ['tables'],
     relations: [{ type: 'similar_to', product: 'globex-grid' }],
     relations_in: [{ type: 'extends', product: 'acme-sheets-connector', note: 'Needs version 5' }],
-    note_ids: ['2026-03-02-acme-sheets-demo-a1b2'], comparison_ids: ['sheet-editors'],
+    note_ids: ['2026-03-02-acme-sheets-demo-a1b2'], comparison_ids: ['sheet-editors', 'sheet-editor-scorecard'],
     dossier: {
       dossier_version: 2, generated_at: '2026-03-01T13:00:00Z',
       summary: 'Acme Sheets edits tabular sheets in a desktop and a web client. Synthetic record.',
@@ -168,8 +183,9 @@ export const demoProducts: IndexProduct[] = [
       { date: '2026-04-10', from: 'discovered', to: 'evaluating', reason: 'Trial started' },
     ],
     host_platforms: ['web'], license_model: 'free', tags: ['tables'],
+    studios: ['workplace'], adoption_scope: 'project', evaluated_via: ['trial'],
     relations_in: [{ type: 'similar_to', product: 'acme-sheets' }],
-    note_ids: ['2026-04-10-globex-grid-trial-c3d4', '2026-03-02-acme-sheets-demo-a1b2'], comparison_ids: ['sheet-editors'],
+    note_ids: ['2026-04-10-globex-grid-trial-c3d4', '2026-03-02-acme-sheets-demo-a1b2'], comparison_ids: ['sheet-editors', 'sheet-editor-scorecard'],
     dossier: {
       dossier_version: 1, generated_at: '2026-04-01T08:00:00Z',
       summary: 'Globex Grid is a web sheet editor. Synthetic record.',
@@ -180,7 +196,7 @@ export const demoProducts: IndexProduct[] = [
   product({
     id: 'initech-tabulate', name: 'Initech Tabulate', vendor: 'initech-tools', primary_subtype: 'sheet-editor', status: 'discovered',
     host_platforms: ['desktop'], license_model: 'perpetual',
-    needs_review: ['Vendor name not confirmed'], comparison_ids: ['sheet-editors'],
+    needs_review: ['Vendor name not confirmed'], comparison_ids: ['sheet-editors', 'sheet-editor-scorecard'],
   }),
   product({
     id: 'acme-sheets-connector', name: 'Acme Sheets Connector', vendor: 'acme-software', primary_subtype: 'sheet-addin', status: 'standard',
@@ -189,7 +205,7 @@ export const demoProducts: IndexProduct[] = [
   }),
   product({
     id: 'globex-render', name: 'Globex Render', vendor: 'globex-labs', primary_subtype: 'still-renderer', status: 'rejected',
-    website: 'https://globex.example/render', host_platforms: ['desktop'], license_model: 'subscription',
+    website: 'https://globex.example/render', host_platforms: ['desktop'], license_model: 'subscription', comparison_ids: ['render-pipeline'],
     status_history: [
       { date: '2026-01-15', from: null, to: 'discovered', reason: 'synthetic record' },
       { date: '2026-02-20', from: 'discovered', to: 'rejected', reason: 'Does not read the scene format in use' },
@@ -197,7 +213,7 @@ export const demoProducts: IndexProduct[] = [
   }),
   product({
     id: 'initech-lumen', name: 'Initech Lumen', vendor: 'initech-tools', primary_subtype: 'still-renderer', status: 'retired',
-    previous_names: ['Lumen Classic'], host_platforms: ['desktop'], license_model: 'perpetual',
+    previous_names: ['Lumen Classic'], host_platforms: ['desktop'], license_model: 'perpetual', comparison_ids: ['render-pipeline'],
   }),
   product({
     id: 'acme-pixel-queue', name: 'Acme Pixel Queue', vendor: 'acme-software', primary_subtype: 'unclassified', status: 'discovered',
@@ -310,8 +326,95 @@ export const demoPendingDossier: Dossier = {
     status: 'evaluating',
     primary_subtype: 'render-queue',
     related: [{ product: 'globex-render', type: 'pairs_with', note: 'Queues jobs for a renderer' }],
+    comparison_cells: {
+      'render-pipeline': {
+        Q1: { value: true, state: 'vendor-claim-unverified', source: 'acme-pixel-queue#c-001', statement: 'The product schedules render jobs.' },
+        Q2: { value: 'Not stated', state: 'not-published', source: 'acme-pixel-queue#c-001' },
+        Q9: { value: true, state: 'vendor-claim-unverified', source: 'acme-pixel-queue#c-001' },
+      },
+    },
   },
   run: { request_id: 'acme-pixel-queue-20260502T100000Z', model: 'fixture-model' },
+};
+
+/** A scored set: weights, requirements, one promised cell, one scenario and an unscored column. */
+export const demoScorecard: Comparison = {
+  id: 'sheet-editor-scorecard', title: 'Sheet editor scorecard', subtype: 'sheet-editor', status: 'active',
+  products: ['acme-sheets', 'globex-grid', 'initech-tabulate'],
+  scored_by: 'Evaluation panel', scored_on: '2026-04-20',
+  scenarios: [{ id: 'with-promises', title: 'With vendor commitments', rule: 'promised' }],
+  rows: [
+    {
+      id: 'S1', group: 'Tables', feature: 'Pivot tables', weight: 5, requirement: 'current', note: 'Used in every monthly report.',
+      cells: {
+        'acme-sheets': { value: 'Full pivot editor', state: 'user-observed', source: '2026-03-02-acme-sheets-demo-a1b2', score: 3 },
+        'globex-grid': {
+          value: 'Missing in 3.1', state: 'user-observed', source: '2026-04-10-globex-grid-trial-c3d4', score: 1, note: 'Grouping only; no pivots.',
+          promised: { score: 3, basis: 'roadmap', ref: '2026-04-10-globex-grid-trial-c3d4', expected: '2026-Q4' },
+        },
+        'initech-tabulate': { value: null, state: 'not-researched' },
+      },
+    },
+    {
+      id: 'S2', group: 'Tables', feature: 'Formula library', weight: 4, requirement: 'requested',
+      cells: {
+        'acme-sheets': { value: 'About 300 functions', state: 'vendor-claim-unverified', source: 'acme-sheets#c-002', score: 2 },
+        'globex-grid': { value: 'About 250 functions', state: 'verified', source: 'https://reviews.example/globex-grid', score: 2 },
+        'initech-tabulate': { value: 'Yes', state: 'user-observed' },
+      },
+    },
+    {
+      id: 'S3', group: 'Collaboration', feature: 'Shared editing', weight: 3, requirement: 'requested',
+      cells: {
+        'acme-sheets': { value: 'Lock per sheet', state: 'user-observed', score: 1 },
+        'globex-grid': { value: 'Live co-editing', state: 'user-observed', score: 3 },
+        'initech-tabulate': { value: null, state: 'not-researched' },
+      },
+    },
+    {
+      id: 'S4', group: 'Files', feature: 'Import speed (10,000 rows)', weight: 5, requirement: 'elevated', note: 'Raised after the trial.',
+      cells: {
+        'acme-sheets': { value: '4 seconds', state: 'user-observed', source: '2026-03-02-acme-sheets-demo-a1b2', score: 3 },
+        'globex-grid': { value: '9 seconds', state: 'user-observed', score: 2 },
+        'initech-tabulate': { value: null, state: 'not-researched' },
+      },
+    },
+    {
+      id: 'S5', group: 'Files', feature: 'Offline use', weight: 2, requirement: 'current',
+      cells: {
+        'acme-sheets': { value: true, state: 'user-observed', score: 3 },
+        'globex-grid': { value: false, state: 'verified', score: 0 },
+        'initech-tabulate': { value: null, state: 'not-researched' },
+      },
+    },
+    {
+      id: 'S6', group: 'Administration', feature: 'Audit log', weight: 1, requirement: 'requested',
+      cells: {
+        'acme-sheets': { value: false, state: 'not-found', score: 0 },
+        'globex-grid': { value: 'Export only', state: 'vendor-claim-unverified', score: 1 },
+        'initech-tabulate': { value: null, state: 'not-researched' },
+      },
+    },
+    {
+      id: 'S7', group: 'Administration', feature: 'Single sign-on', weight: 0, requirement: 'requested', note: 'Not needed yet.',
+      cells: {
+        'acme-sheets': { value: true, state: 'verified', score: 2 },
+        'globex-grid': { value: true, state: 'verified', score: 2 },
+        'initech-tabulate': { value: null, state: 'not-researched' },
+      },
+    },
+  ],
+};
+
+/** An unscored set the pending evaluation proposes cells for (the product is not a column yet). */
+export const demoRenderSet: Comparison = {
+  id: 'render-pipeline', title: 'Render pipeline', subtype: 'render-queue', status: 'active',
+  products: ['globex-render', 'initech-lumen'],
+  rows: [
+    { id: 'Q1', feature: 'Drives more than one renderer', cells: { 'globex-render': { value: false, state: 'verified' } } },
+    { id: 'Q2', feature: 'Price per node', cells: {} },
+    { feature: 'Runs jobs overnight', cells: {} },
+  ],
 };
 
 export const demoIndex: RadarIndex = {
@@ -348,6 +451,8 @@ export const demoIndex: RadarIndex = {
         },
       ],
     },
+    demoScorecard,
+    demoRenderSet,
   ],
   eval_requests: [
     { id: 'acme-sheets-20260301T120000Z', product: 'acme-sheets', name: 'Acme Sheets', requested_at: '2026-03-01T12:00:00Z', requested_by: 'human', path: 'data/eval-requests/acme-sheets-20260301T120000Z.json', state: 'done' },
@@ -359,6 +464,6 @@ export const demoIndex: RadarIndex = {
 export function demoProductRecord(id: string): Product {
   const found = demoProducts.find(p => p.id === id);
   if (!found) throw new Error(`no demo product ${id}`);
-  const { type: _t, vendor_name: _v, relations_in: _r, note_ids: _n, comparison_ids: _c, dossier: _d, eval: _e, ...record } = found;
+  const { type: _t, vendor_name: _v, relations_in: _r, note_ids: _n, comparison_ids: _c, evaluated_via: _ev, dossier: _d, eval: _e, ...record } = found;
   return record;
 }

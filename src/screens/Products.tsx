@@ -46,6 +46,7 @@ export function Products() {
   const typeOptions = taxonomy?.types ?? [];
   const subtypeOptions = (filters.type ? typeOptions.filter(t => t.id === filters.type) : typeOptions).flatMap(t => t.subtypes);
   const vendors = useMemo(() => [...(index?.vendors ?? [])].sort((a, b) => a.name.localeCompare(b.name)), [index]);
+  const studios = taxonomy?.enums.studio ?? [];
   const platforms = taxonomy?.enums.host_platform ?? [...new Set(all.flatMap(p => p.host_platforms))].sort();
   const statusCounts = useMemo(() => {
     const counts = new Map<string, number>();
@@ -91,6 +92,14 @@ export function Products() {
                 {platforms.map(p => <option key={p} value={p}>{humanize(p)}</option>)}
               </select>
             </label>
+            {studios.length > 0 && (
+              <label>Studio
+                <select value={filters.studio} onChange={e => update({ studio: e.target.value })}>
+                  <option value="">All studios</option>
+                  {studios.map(id => <option key={id} value={id}>{humanize(id)}</option>)}
+                </select>
+              </label>
+            )}
           </div>
           <fieldset className="status-filter">
             <legend>Status</legend>

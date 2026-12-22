@@ -1,6 +1,8 @@
 import { useMemo, useState } from 'react';
 import type { FormEvent } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
+import { ProductFacets } from '../components/ProductFacets.tsx';
+import type { FacetValues } from '../components/ProductFacets.tsx';
 import { Field, PageHeader, StatusBadge } from '../components/ui.tsx';
 import { describeError } from '../lib/client.ts';
 import { findNearDuplicates } from '../lib/filters.ts';
@@ -21,6 +23,7 @@ export function NewProduct() {
   const [vendorName, setVendorName] = useState('');
   const [vendorWebsite, setVendorWebsite] = useState('');
   const [trigger, setTrigger] = useState('');
+  const [facets, setFacets] = useState<FacetValues>({ summary: '', studios: [], adoption_scope: '' });
   const [confirmed, setConfirmed] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -50,6 +53,9 @@ export function NewProduct() {
         url,
         ...(vendor === NEW_VENDOR ? { newVendorName: vendorName, newVendorWebsite: vendorWebsite } : { vendorId: vendor }),
         triggerNote: trigger,
+        summary: facets.summary,
+        studios: facets.studios,
+        adoption_scope: facets.adoption_scope,
       }, new Date(), today());
       app.recordWrite(result);
       app.setNotice('Product added and evaluation requested.');
@@ -102,6 +108,7 @@ export function NewProduct() {
             <Field label="Vendor website (optional)">{fieldId => <input id={fieldId} type="url" inputMode="url" value={vendorWebsite} onChange={e => setVendorWebsite(e.target.value)} autoCapitalize="none" />}</Field>
           </div>
         )}
+        <ProductFacets value={facets} onChange={setFacets} taxonomy={index.taxonomy} />
         <Field label="Why look at it (optional)" hint="Stored with the evaluation request. It stays in the repository and is never used in a search.">
           {(fieldId, described) => <textarea id={fieldId} rows={3} value={trigger} onChange={e => setTrigger(e.target.value)} aria-describedby={described} />}
         </Field>

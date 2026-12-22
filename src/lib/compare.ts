@@ -2,7 +2,8 @@
 
 import { formatCost, humanize, statusDef, valueToText } from './format.ts';
 import { safeHttpUrl } from './markdown.ts';
-import type { Comparison, Dossier, EvalForm, IndexProduct, Taxonomy } from './types.ts';
+import { countedScore, isScored, isWeighted, rowWeight, rubricOf } from './scorecard.ts';
+import type { Comparison, Dossier, EvalForm, IndexProduct, PromisedScore, Taxonomy } from './types.ts';
 
 export interface CellSource { label: string; url: string | null; quote?: string }
 
@@ -12,6 +13,9 @@ export interface CompareCell {
   state?: string;
   sources: CellSource[];
   note?: string;
+  /** Delivered score, for a cell of a scored comparison set. Absent: unscored. */
+  score?: number;
+  promised?: PromisedScore;
 }
 
 export interface CompareRow {
@@ -21,6 +25,8 @@ export interface CompareRow {
   cells: Record<string, CompareCell>;
   /** True when the products do not all show the same value. */
   differs: boolean;
+  /** Set only for the rows of a scored comparison set. */
+  scorecard?: { id?: string; weight?: number; requirement?: string; note?: string; index: number };
 }
 
 export interface CompareInput {
@@ -37,7 +43,7 @@ const norm = (text: string) => text.trim().toLowerCase().replace(/\s+/g, ' ');
 function differs(cells: CompareCell[]): boolean {
   const first = cells[0];
   if (!first) return false;
-  return cells.some(cell => norm(cell.text) !== norm(first.text) || (cell.state ?? '') !== (first.state ?? ''));
+  return cells.some(cell => norm(cell.text) !== norm(first.text) || (cell.state ?? '') !== (first.state ?? '') || cell.score !== first.score);
 }
 
 function claimSources(dossier: Dossier, claimIds: string[]): CellSource[] {
@@ -66,10 +72,10 @@ function resolveSetSource(raw: string | undefined, dossiers: CompareInput['dossi
 export function deriveCompareRows(input: CompareInput): CompareRow[] {
   const { products, dossiers, form, taxonomy, comparison } = input;
   const rows: CompareRow[] = [];
-  const push = (key: string, group: string, label: string, cellOf: (product: IndexProduct) => CompareCell) => {
+  const push = (key: string, group: string, label: string, cellOf: (product: IndexProduct) => CompareCell, scorecard?: CompareRow['scorecard']) => {
     const cells: Record<string, CompareCell> = {};
     for (const product of products) cells[product.id] = cellOf(product);
-    rows.push({ key, group, label, cells, differs: differs(products.map(p => cells[p.id] as CompareCell)) });
+    rows.push({ key, group, label, cells, differs: differs(products.map(p => cells[p.id] as CompareCell)), ...(scorecard ? { scorecard } : {}) });
   };
   const plain = (text: string): CompareCell => ({ text, sources: [] });
 
@@ -106,12 +112,28 @@ export function deriveCompareRows(input: CompareInput): CompareRow[] {
   }
 
   if (comparison) {
+    const scored = isScored(comparison);
     comparison.rows.forEach((row, i) => {
       push(`set:${i}`, row.group ?? comparison.title, row.feature, product => {
         const cell = row.cells[product.id];
         if (!cell) return { text: '', state: 'not-researched', sources: [] };
-        return { text: valueToText(cell.value), state: cell.state, sources: resolveSetSource(cell.source, dossiers) };
-      });
+        return {
+          text: valueToText(cell.value),
+          state: cell.state,
+          sources: resolveSetSource(cell.source, dossiers),
+          ...(scored && cell.note ? { note: cell.note } : {}),
+          ...(scored && cell.score !== undefined ? { score: cell.score } : {}),
+          ...(scored && cell.promised ? { promised: cell.promised } : {}),
+        };
+      }, scored
+        ? {
+          index: i,
+          ...(row.id !== undefined ? { id: row.id } : {}),
+          ...(row.weight !== undefined ? { weight: row.weight } : {}),
+          ...(row.requirement !== undefined ? { requirement: row.requirement } : {}),
+          ...(row.note !== undefined ? { note: row.note } : {}),
+        }
+        : undefined);
     });
   }
   return rows;
@@ -134,4 +156,88 @@ export function comparableSubtypes(products: IndexProduct[], taxonomy: Taxonomy 
     }
   }
   return out.sort((a, b) => Number(b.comparable) - Number(a.comparable));
+}
+
+// ---------- scorecards ----------
+
+export interface ProductTotal {
+  /** Sum of weight x counted score over scored cells. */
+  total: number;
+  /** Sum of weight x top rubric score over the same scored cells. */
+  max: number;
+  /** Rows with a counted score. */
+  scored: number;
+  /** Rows without a score for this product (not researched, or not yet scored). */
+  unscored: number;
+}
+
+export interface ScoreOptions {
+  /** Scenario id; absent: as scored. */
+  scenario?: string | null;
+  taxonomy?: Pick<Taxonomy, 'scoring'> | null;
+}
+
+function scenarioRule(set: Comparison, scenario: string | null | undefined): string | undefined {
+  if (!scenario) return undefined;
+  const found = set.scenarios?.find(s => s.id === scenario);
+  if (!found) throw new Error(`comparison "${set.id}" has no scenario "${scenario}"`);
+  return found.rule;
+}
+
+/** Per-product totals of a comparison set; same rules as the data repository's scorecard.ts. */
+export function scoreTotals(set: Comparison, products: readonly string[] = set.products, options: ScoreOptions = {}): Record<string, ProductTotal> {
+  const rule = scenarioRule(set, options.scenario);
+  const top = Math.max(...rubricOf(set, options.taxonomy).map(step => step.score));
+  const weighted = isWeighted(set);
+  const out: Record<string, ProductTotal> = {};
+  for (const product of products) {
+    const total: ProductTotal = { total: 0, max: 0, scored: 0, unscored: 0 };
+    for (const row of set.rows) {
+      const weight = rowWeight(row, weighted);
+      const score = countedScore(row.cells[product], rule);
+      if (score === undefined) {
+        total.unscored++;
+        continue;
+      }
+      total.scored++;
+      total.total += weight * score;
+      total.max += weight * top;
+    }
+    out[product] = total;
+  }
+  return out;
+}
+
+export interface GapDriver {
+  /** Position of the row in the set. */
+  index: number;
+  id?: string;
+  feature: string;
+  group?: string;
+  weight: number;
+  scoreA: number;
+  scoreB: number;
+  /** weight x (scoreA - scoreB): positive when A is ahead on the row. */
+  delta: number;
+}
+
+/** The (at most `limit`) rows that contribute most to the gap between two products; rows scored for both only. */
+export function gapDrivers(set: Comparison, a: string, b: string, scenario?: string | null, limit = 5): GapDriver[] {
+  const rule = scenarioRule(set, scenario);
+  const weighted = isWeighted(set);
+  const out: GapDriver[] = [];
+  set.rows.forEach((row, index) => {
+    const scoreA = countedScore(row.cells[a], rule);
+    const scoreB = countedScore(row.cells[b], rule);
+    if (scoreA === undefined || scoreB === undefined) return;
+    const weight = rowWeight(row, weighted);
+    const delta = weight * (scoreA - scoreB);
+    if (delta === 0) return;
+    out.push({
+      index, feature: row.feature, weight, scoreA, scoreB, delta,
+      ...(row.id !== undefined ? { id: row.id } : {}),
+      ...(row.group !== undefined ? { group: row.group } : {}),
+    });
+  });
+  return out.sort((x, y) => Math.abs(y.delta) - Math.abs(x.delta) || x.index - y.index).slice(0, limit);
 }

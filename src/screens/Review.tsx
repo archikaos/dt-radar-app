@@ -1,13 +1,13 @@
 import { useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { Dossier } from '../components/Dossier.tsx';
-import { Chip, Empty, ErrorNote, PageHeader, ProductLink, Skeleton } from '../components/ui.tsx';
+import { Chip, Empty, ErrorNote, PageHeader, ProductLink, Skeleton, StateBadge } from '../components/ui.tsx';
 import { config } from '../config.ts';
 import { describeError } from '../lib/client.ts';
 import { subtypeIndex } from '../lib/filters.ts';
-import { formatDateTime, humanize, statusDef } from '../lib/format.ts';
+import { formatDateTime, humanize, statusDef, valueToText } from '../lib/format.ts';
 import { loadDossier } from '../lib/load.ts';
-import { acceptEvaluation, productIdOfBranch, rejectEvaluation } from '../lib/records.ts';
+import { acceptEvaluation, productIdOfBranch, proposedCellRows, rejectEvaluation } from '../lib/records.ts';
 import { today } from '../lib/slug.ts';
 import { useApp, useAsync } from '../state/store.tsx';
 
@@ -80,6 +80,7 @@ export function ReviewQueue() {
 }
 
 const EXPECTED_PATH = /^data\/(dossiers|products|vendors)\/[a-z0-9-]+\.json$/;
+const cellKey = (set: string, row: string) => `${set}\u0000${row}`;
 
 export function ReviewBranch() {
   const app = useApp();
@@ -101,6 +102,7 @@ export function ReviewBranch() {
   const [applyStatus, setApplyStatus] = useState(true);
   const [applySubtype, setApplySubtype] = useState(true);
   const [skipRelated, setSkipRelated] = useState<number[]>([]);
+  const [skipCells, setSkipCells] = useState<string[]>([]);
   const [busy, setBusy] = useState<'accept' | 'reject' | null>(null);
   const [confirmReject, setConfirmReject] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -121,6 +123,8 @@ export function ReviewBranch() {
     return Boolean(item && index.products.some(p => p.id === item.product) && (index.taxonomy?.enums.relation_type ?? []).includes(item.type));
   };
 
+  const cellRows = data?.productId ? proposedCellRows(proposed, data.productId, index.comparisons) : [];
+
   async function accept() {
     if (!client || !app.writeContext || !data?.productId || !dossier) return;
     setBusy('accept');
@@ -134,11 +138,13 @@ export function ReviewBranch() {
           status: applyStatus && statusKnown,
           subtype: applySubtype && subtypeKnown,
           related: related.map((_, i) => i).filter(i => !skipRelated.includes(i) && relatedUsable(i)),
+          cells: cellRows.filter(c => c.usable && !skipCells.includes(cellKey(c.set, c.row))).map(c => ({ set: c.set, row: c.row })),
         },
         date: today(),
       });
       if (result.write) app.recordWrite(result.write);
-      app.setNotice(result.warning ?? 'Evaluation accepted.');
+      const skippedNote = result.skipped.length > 0 ? ` ${result.skipped.length} proposed cell(s) were skipped: ${result.skipped.join('; ')}.` : '';
+      app.setNotice(`${result.warning ?? 'Evaluation accepted.'}${skippedNote}`);
       navigate(result.warning ? '/review' : `/products/${encodeURIComponent(data.productId)}`);
     } catch (err) {
       setError(describeError(err));
@@ -187,7 +193,7 @@ export function ReviewBranch() {
 
           <section className="review-actions" aria-labelledby="proposals-heading">
             <h2 id="proposals-heading">Proposed changes to the product record</h2>
-            {!proposed.status && !proposed.primary_subtype && related.length === 0 && <p className="muted">The agent proposed no changes.</p>}
+            {!proposed.status && !proposed.primary_subtype && related.length === 0 && cellRows.length === 0 && <p className="muted">The agent proposed no changes.</p>}
             {proposed.status && (
               <label className="check">
                 <input type="checkbox" checked={applyStatus && statusKnown} disabled={!statusKnown} onChange={e => setApplyStatus(e.target.checked)} />
@@ -211,6 +217,27 @@ export function ReviewBranch() {
                 {item.note && <span className="muted"> ({item.note})</span>}
               </label>
             ))}
+            {cellRows.length > 0 && (
+              <>
+                <h3>Proposed comparison cells</h3>
+                <p className="muted">Accepting replaces the value, state and source of each ticked cell. Scores and notes are kept.</p>
+                {cellRows.map(c => {
+                  const key = cellKey(c.set, c.row);
+                  return (
+                    <label key={key} className="check">
+                      <input type="checkbox" checked={c.usable && !skipCells.includes(key)} disabled={!c.usable}
+                        onChange={e => setSkipCells(e.target.checked ? skipCells.filter(x => x !== key) : [...skipCells, key])} />
+                      <span>
+                        <strong>{c.setTitle}</strong> / {c.feature ?? c.row}: {valueToText(c.cell.value) || <span className="muted">no value</span>} <StateBadge state={c.cell.state} />
+                        <span className="muted"> source {c.cell.source}; now {c.current ? (valueToText(c.current.value) || 'no value') : 'no cell'}</span>
+                        {c.addsProduct && <span className="muted"> - adds {product?.name ?? data?.productId} to {c.setTitle}</span>}
+                        {!c.usable && <span className="muted"> - skipped: {c.reason}</span>}
+                      </span>
+                    </label>
+                  );
+                })}
+              </>
+            )}
             {proposed.vendor && <p className="muted">Proposed vendor: {proposed.vendor.name}. Vendor changes are not applied here; edit the product after accepting.</p>}
           </section>
         </>

@@ -3,6 +3,7 @@
 // No schema compiler is used: the page's CSP forbids runtime code generation.
 // Allowed enum values are read from the taxonomy that arrives with the index.
 
+import { rubricOf } from './scorecard.ts';
 import { SLUG_PATTERN } from './slug.ts';
 import type { Taxonomy } from './types.ts';
 
@@ -104,7 +105,8 @@ const PRODUCT_REQUIRED = [
   'status_history', 'host_platforms', 'kind', 'origin', 'host_versions', 'license_model', 'offices', 'relations',
   'tags', 'created', 'created_by',
 ];
-const PRODUCT_OPTIONAL = ['website', 'cost', 'modalities', 'internal_owner', 'needs_review', 'legacy'];
+const PRODUCT_OPTIONAL = ['website', 'summary', 'cost', 'studios', 'adoption_scope', 'modalities', 'internal_owner', 'needs_review', 'legacy'];
+export const SUMMARY_MAX = 300;
 
 export interface ProductContext {
   taxonomy: Taxonomy;
@@ -130,6 +132,9 @@ export function validateProduct(value: unknown, context: ProductContext): string
 
   if ('id' in value) c.slug('id', value.id);
   if ('name' in value) c.text('name', value.name);
+  if ('summary' in value && c.text('summary', value.summary) && value.summary.length > SUMMARY_MAX) {
+    c.fail('summary', `must be at most ${SUMMARY_MAX} characters`);
+  }
   strings('aliases');
   strings('previous_names');
   if ('vendor' in value && c.slug('vendor', value.vendor) && context.vendorIds && !context.vendorIds.has(value.vendor)) {
@@ -194,6 +199,8 @@ export function validateProduct(value: unknown, context: ProductContext): string
   }
 
   enumList('offices', 'office', 'office');
+  enumList('studios', 'studio', 'studio');
+  if ('adoption_scope' in value) c.oneOf('adoption_scope', value.adoption_scope, enumOf(taxonomy, 'adoption_scope'), 'adoption scope');
 
   if ('modalities' in value && c.record('modalities', value.modalities)) {
     const modalities = value.modalities;
@@ -314,4 +321,164 @@ export function validateEvalRequest(value: unknown): string[] {
   }
   if ('requested_by' in value) c.text('requested_by', value.requested_by);
   return c.errors;
+}
+
+// ---------- comparison sets ----------
+
+const ROW_ID = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+/** Schema enums, used when the taxonomy in the index does not list them. */
+const CLAIM_STATES = ['verified', 'vendor-claim-unverified', 'not-found', 'not-published', 'not-applicable', 'conflicting', 'user-observed', 'not-researched', 'superseded'];
+const REQUIREMENTS = ['current', 'requested', 'elevated'];
+const PROMISE_BASES = ['contract', 'roadmap', 'beta'];
+const SET_STATUSES = ['active', 'archived'];
+const SCENARIO_RULES = ['promised'];
+
+const orDefault = (taxonomy: Taxonomy, name: string, fallback: string[]) => {
+  const values = enumOf(taxonomy, name);
+  return values.length > 0 ? values : fallback;
+};
+const isInt = (value: unknown, min: number, max: number): value is number =>
+  typeof value === 'number' && Number.isInteger(value) && value >= min && value <= max;
+
+/** Allowed values for comparison-set fields: from the taxonomy, else the schema's lists. */
+export function comparisonEnums(taxonomy: Taxonomy | null): { states: string[]; requirements: string[]; bases: string[]; statuses: string[] } {
+  const from = (name: string, fallback: string[]) => (taxonomy ? orDefault(taxonomy, name, fallback) : fallback);
+  return { states: from('claim_state', CLAIM_STATES), requirements: from('requirement', REQUIREMENTS), bases: from('promise_basis', PROMISE_BASES), statuses: SET_STATUSES };
+}
+
+export interface ComparisonContext {
+  taxonomy: Taxonomy;
+  /** Known product ids. Omit to skip the check. */
+  productIds?: ReadonlySet<string>;
+}
+
+/**
+ * The comparison schema plus the data repository's comparison rules: scores on the rubric, no score
+ * on a not-researched cell, every row weighted once one is, a promise above a delivered score,
+ * unique row and scenario ids.
+ */
+export function validateComparison(value: unknown, context: ComparisonContext): string[] {
+  const c = new Checker();
+  const { taxonomy } = context;
+  if (!c.record('comparison', value)) return c.errors;
+  c.keys('comparison', value, ['id', 'title', 'subtype', 'products', 'status', 'rows'], ['rubric', 'scored_by', 'scored_on', 'scenarios', 'notes']);
+  if ('id' in value) c.slug('id', value.id);
+  if ('title' in value) c.text('title', value.title);
+  if ('subtype' in value && c.slug('subtype', value.subtype) && !subtypeIds(taxonomy).has(value.subtype)) {
+    c.fail('subtype', `"${value.subtype}" is not a subtype in the taxonomy`);
+  }
+  const columns = new Set<string>();
+  if ('products' in value && c.list('products', value.products, true, (item, at) => {
+    if (!c.slug(at, item)) return;
+    columns.add(item);
+    if (context.productIds && !context.productIds.has(item)) c.fail(at, `product "${item}" does not exist`);
+  })) {
+    if ((value.products as unknown[]).length < 2) c.fail('products', 'choose at least two products');
+  }
+  if ('status' in value) c.oneOf('status', value.status, SET_STATUSES, 'set status');
+
+  let rubricOk = true;
+  if ('rubric' in value && c.list('rubric', value.rubric, false, (item, at) => {
+    if (!c.record(at, item)) { rubricOk = false; return; }
+    c.keys(at, item, ['score', 'label']);
+    if (!isInt(item.score, 0, 10)) { c.fail(`${at}.score`, 'must be a whole number from 0 to 10'); rubricOk = false; }
+    if ('label' in item) c.text(`${at}.label`, item.label);
+  })) {
+    const steps = value.rubric as unknown[];
+    if (steps.length < 2) c.fail('rubric', 'needs at least two steps');
+    const scores = steps.filter(isRecord).map(step => step.score as number);
+    if (rubricOk && scores.some((v, i) => i > 0 && v <= (scores[i - 1] as number))) c.fail('rubric', 'scores must be unique and ascending');
+  }
+  const rubric = rubricOf(rubricOk && Array.isArray(value.rubric) ? { rubric: value.rubric as never } : {}, taxonomy);
+  const scale = new Set(rubric.map(step => step.score));
+  const scaleText = [...scale].join(', ');
+
+  if ('scored_by' in value) c.text('scored_by', value.scored_by);
+  if ('scored_on' in value) c.date('scored_on', value.scored_on);
+  if ('notes' in value) c.text('notes', value.notes, true);
+
+  if ('scenarios' in value) {
+    const seen = new Set<string>();
+    c.list('scenarios', value.scenarios, false, (item, at) => {
+      if (!c.record(at, item)) return;
+      c.keys(at, item, ['id', 'title', 'rule']);
+      if ('id' in item && c.slug(`${at}.id`, item.id, 60)) {
+        if (seen.has(item.id)) c.fail(`${at}.id`, `duplicate scenario id "${item.id}"`);
+        seen.add(item.id);
+      }
+      if ('title' in item) c.text(`${at}.title`, item.title);
+      if ('rule' in item) c.oneOf(`${at}.rule`, item.rule, SCENARIO_RULES, 'scenario rule');
+    });
+  }
+
+  if ('rows' in value && Array.isArray(value.rows)) {
+    const rows = value.rows as unknown[];
+    const weighted = rows.some(row => isRecord(row) && row.weight !== undefined);
+    const rowIds = new Set<string>();
+    const states = orDefault(taxonomy, 'claim_state', CLAIM_STATES);
+    const requirements = orDefault(taxonomy, 'requirement', REQUIREMENTS);
+    const bases = orDefault(taxonomy, 'promise_basis', PROMISE_BASES);
+    rows.forEach((row, i) => {
+      if (!c.record(`rows[${i}]`, row)) return;
+      const at = `rows[${i}]${typeof row.feature === 'string' && row.feature !== '' ? ` ("${row.feature}")` : ''}`;
+      c.keys(at, row, ['feature', 'cells'], ['id', 'group', 'weight', 'requirement', 'note']);
+      if ('feature' in row) c.text(`${at}.feature`, row.feature);
+      if ('id' in row) {
+        if (typeof row.id !== 'string' || !ROW_ID.test(row.id) || row.id.length > 20) c.fail(`${at}.id`, 'must be a short key of letters, digits, ".", "_" or "-" (at most 20)');
+        else if (rowIds.has(row.id)) c.fail(`${at}.id`, `duplicate row id "${row.id}"`);
+        else rowIds.add(row.id);
+      }
+      if ('group' in row) c.text(`${at}.group`, row.group);
+      if ('note' in row) c.text(`${at}.note`, row.note);
+      if ('weight' in row && !isInt(row.weight, 0, 5)) c.fail(`${at}.weight`, 'must be a whole number from 0 to 5');
+      if (weighted && row.weight === undefined) c.fail(`${at}.weight`, 'is missing (every row needs a weight once one row has one)');
+      if ('requirement' in row) c.oneOf(`${at}.requirement`, row.requirement, requirements, 'requirement');
+      if (!('cells' in row) || !c.record(`${at}.cells`, row.cells)) return;
+      for (const [key, cell] of Object.entries(row.cells)) {
+        const where = `${at}: cell "${key}"`;
+        if (!columns.has(key)) c.fail(where, "is not one of the comparison's products");
+        if (!c.record(where, cell)) continue;
+        c.keys(where, cell, ['value', 'state'], ['source', 'score', 'note', 'promised']);
+        if ('value' in cell && !(cell.value === null || ['string', 'number', 'boolean'].includes(typeof cell.value))) c.fail(`${where} value`, 'must be text, a number, true/false or empty');
+        if ('state' in cell) c.oneOf(`${where} state`, cell.state, states, 'evidence state');
+        if ('source' in cell) c.text(`${where} source`, cell.source);
+        if ('note' in cell) c.text(`${where} note`, cell.note);
+        if ('score' in cell) {
+          if (!isInt(cell.score, 0, 10)) c.fail(`${where} score`, 'must be a whole number from 0 to 10');
+          else if (!scale.has(cell.score)) c.fail(`${where} score`, `${cell.score} is not on the rubric (${scaleText})`);
+          if (cell.state === 'not-researched') c.fail(`${where} score`, 'is set but the state is not-researched; remove the score or record what was observed');
+        }
+        if ('promised' in cell && c.record(`${where} promised`, cell.promised)) {
+          const promised = cell.promised;
+          c.keys(`${where} promised`, promised, ['score', 'basis'], ['ref', 'expected']);
+          if (!isInt(promised.score, 0, 10)) c.fail(`${where} promised score`, 'must be a whole number from 0 to 10');
+          else {
+            if (!scale.has(promised.score)) c.fail(`${where} promised score`, `${promised.score} is not on the rubric (${scaleText})`);
+            if (cell.score === undefined) c.fail(`${where} promised score`, 'needs a delivered score');
+            else if (typeof cell.score === 'number' && promised.score <= cell.score) c.fail(`${where} promised score`, `${promised.score} must be higher than the delivered score ${cell.score}`);
+          }
+          if ('basis' in promised) c.oneOf(`${where} promised basis`, promised.basis, bases, 'promise basis');
+          if ('ref' in promised) c.text(`${where} promised ref`, promised.ref);
+          if ('expected' in promised) c.text(`${where} promised expected`, promised.expected);
+        }
+      }
+    });
+  } else if ('rows' in value) {
+    c.fail('rows', 'must be a list');
+  }
+  return c.errors;
+}
+
+/** Points the data repository reports as warnings: they do not block a save. */
+export function comparisonWarnings(value: { rows: { id?: string; weight?: number; cells: Record<string, { score?: number; promised?: unknown }> }[]; scenarios?: { id: string; rule: string }[] }): string[] {
+  const out: string[] = [];
+  const weighted = value.rows.some(row => row.weight !== undefined);
+  const cells = value.rows.flatMap(row => Object.values(row.cells));
+  const scored = cells.some(cell => cell.score !== undefined);
+  const promised = cells.some(cell => cell.promised !== undefined);
+  if ((weighted || scored) && value.rows.some(row => row.id === undefined)) out.push('Scored set: give every row an id so evaluation proposals can refer to it.');
+  for (const scenario of value.scenarios ?? []) {
+    if (scenario.rule === 'promised' && !promised) out.push(`Scenario "${scenario.id}" counts promised scores, but no cell has one.`);
+  }
+  return out;
 }

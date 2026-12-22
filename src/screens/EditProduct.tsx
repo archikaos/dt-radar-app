@@ -1,6 +1,8 @@
 import { useState } from 'react';
 import type { FormEvent } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
+import { ProductFacets } from '../components/ProductFacets.tsx';
+import type { FacetValues } from '../components/ProductFacets.tsx';
 import { Field, PageHeader } from '../components/ui.tsx';
 import { describeError } from '../lib/client.ts';
 import { humanize, splitList } from '../lib/format.ts';
@@ -34,6 +36,7 @@ function EditForm({ product, index }: { product: IndexProduct; index: RadarIndex
   const [aliases, setAliases] = useState(product.aliases.join(', '));
   const [tags, setTags] = useState(product.tags.join(', '));
   const [relations, setRelations] = useState<Relation[]>(product.relations);
+  const [facets, setFacets] = useState<FacetValues>({ summary: product.summary ?? '', studios: product.studios ?? [], adoption_scope: product.adoption_scope ?? '' });
   const [newType, setNewType] = useState(relationTypes[0] ?? '');
   const [newTarget, setNewTarget] = useState('');
   const [newNote, setNewNote] = useState('');
@@ -65,6 +68,9 @@ function EditForm({ product, index }: { product: IndexProduct; index: RadarIndex
         aliases: splitList(aliases),
         tags: splitList(tags),
         relations,
+        summary: facets.summary,
+        studios: facets.studios,
+        adoption_scope: facets.adoption_scope,
       });
       app.recordWrite(result);
       app.setNotice('Product saved.');
@@ -103,6 +109,7 @@ function EditForm({ product, index }: { product: IndexProduct; index: RadarIndex
             </select>
           )}
         </Field>
+        <ProductFacets value={facets} onChange={setFacets} taxonomy={index.taxonomy} />
         <Field label="Vendor">
           {fieldId => (
             <select id={fieldId} value={vendor} onChange={e => setVendor(e.target.value)}>

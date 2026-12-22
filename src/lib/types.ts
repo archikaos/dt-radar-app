@@ -11,7 +11,11 @@ export interface Taxonomy {
   types: ProductType[];
   statuses: StatusDef[];
   enums: Record<string, string[]>;
+  /** Default score scale for comparison sets that carry no rubric of their own. */
+  scoring?: { rubric: RubricStep[] };
 }
+
+export interface RubricStep { score: number; label: string }
 
 export interface Vendor {
   id: string;
@@ -30,6 +34,8 @@ export interface Cost { amount: number; currency: string; unit: string; as_of: s
 export interface Product {
   id: string;
   name: string;
+  /** Human-written description of what the product does (at most 300 characters). */
+  summary?: string;
   aliases: string[];
   previous_names: string[];
   vendor: string;
@@ -45,6 +51,10 @@ export interface Product {
   license_model: string;
   cost?: Cost;
   offices: string[];
+  /** Market-sector studios the product serves; values from taxonomy enums.studio. */
+  studios?: string[];
+  /** How widely the product must be adopted to deliver value; taxonomy enums.adoption_scope. */
+  adoption_scope?: string;
   modalities?: { input: string[]; output: string[] };
   relations: Relation[];
   internal_owner?: string;
@@ -72,6 +82,8 @@ export interface IndexProduct extends Product {
   relations_in: Relation[];
   note_ids: string[];
   comparison_ids: string[];
+  /** Kinds of the evaluation notes primarily about the product (derived by the index build). */
+  evaluated_via: string[];
   dossier: DossierSummary | null;
   eval: EvalState;
 }
@@ -92,14 +104,46 @@ export interface NoteFrontMatter {
 }
 export interface IndexNote extends NoteFrontMatter { path: string; excerpt: string }
 
-export interface ComparisonCell { value: string | number | boolean | null; state: string; source?: string }
+export interface PromisedScore {
+  score: number;
+  /** contract | roadmap | beta (taxonomy enums.promise_basis). */
+  basis: string;
+  ref?: string;
+  expected?: string;
+}
+export interface ComparisonCell {
+  value: string | number | boolean | null;
+  state: string;
+  source?: string;
+  /** Delivered capability on the set rubric. Set by a person, never by the agent. */
+  score?: number;
+  note?: string;
+  promised?: PromisedScore;
+}
+export interface ComparisonRow {
+  /** Short stable key (A1, LM5), unique within the set. */
+  id?: string;
+  feature: string;
+  group?: string;
+  /** 0 (not needed) to 5 (essential). */
+  weight?: number;
+  /** current | requested | elevated (taxonomy enums.requirement). */
+  requirement?: string;
+  note?: string;
+  cells: Record<string, ComparisonCell>;
+}
+export interface Scenario { id: string; title: string; rule: 'promised' | string }
 export interface Comparison {
   id: string;
   title: string;
   subtype: string;
   products: string[];
   status: 'active' | 'archived' | string;
-  rows: { feature: string; group?: string; cells: Record<string, ComparisonCell> }[];
+  rubric?: RubricStep[];
+  scored_by?: string;
+  scored_on?: string;
+  scenarios?: Scenario[];
+  rows: ComparisonRow[];
   notes?: string;
 }
 
@@ -178,6 +222,15 @@ export interface Proposed {
   secondary_subtypes?: string[];
   related?: { product: string; type: string; note?: string }[];
   vendor?: { id: string; name: string; url?: string };
+  /** Evidence for comparison-set cells: set id -> row id -> cell. Never carries a score. */
+  comparison_cells?: Record<string, Record<string, ProposedCell>>;
+}
+export interface ProposedCell {
+  value: string | number | boolean | null;
+  state: string;
+  /** "<product id>#c-001" */
+  source: string;
+  statement?: string;
 }
 export interface Dossier {
   id: string;

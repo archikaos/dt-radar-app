@@ -32,6 +32,7 @@ export const paths = {
   product: (id: string) => `data/products/${id}.json`,
   vendor: (id: string) => `data/vendors/${id}.json`,
   dossier: (id: string) => `data/dossiers/${id}.json`,
+  comparison: (id: string) => `data/comparisons/${id}.json`,
   evalRequest: (id: string) => `data/eval-requests/${id}.json`,
   note: (id: string) => `data/notes/${id.slice(0, 4)}/${id}.md`,
 };

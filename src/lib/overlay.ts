@@ -2,7 +2,7 @@
 // the records the app just wrote are laid over the loaded index in memory.
 
 import type { WriteResult } from './records.ts';
-import type { IndexEvalRequest, IndexNote, IndexProduct, RadarIndex, Relation } from './types.ts';
+import type { Comparison, IndexEvalRequest, IndexNote, IndexProduct, RadarIndex, Relation } from './types.ts';
 
 export type PendingWrite = WriteResult & { at: string };
 
@@ -13,6 +13,7 @@ export function applyOverlay(index: RadarIndex, pending: PendingWrite[]): RadarI
   const products = new Map<string, IndexProduct>(index.products.map(p => [p.id, p]));
   const notes = new Map<string, IndexNote>(index.notes.map(n => [n.id, n]));
   const requests = new Map<string, IndexEvalRequest>(index.eval_requests.map(r => [r.id, r]));
+  const comparisons = new Map<string, Comparison>(index.comparisons.map(c => [c.id, c]));
   const typeOfSubtype = new Map<string, string>();
   for (const type of index.taxonomy?.types ?? []) for (const subtype of type.subtypes) typeOfSubtype.set(subtype.id, type.id);
 
@@ -21,7 +22,7 @@ export function applyOverlay(index: RadarIndex, pending: PendingWrite[]): RadarI
     for (const product of write.products) {
       const previous = products.get(product.id);
       products.set(product.id, {
-        relations_in: [], note_ids: [], comparison_ids: [], dossier: null, eval: 'none',
+        relations_in: [], note_ids: [], comparison_ids: [], evaluated_via: [], dossier: null, eval: 'none',
         ...previous,
         ...product,
         type: typeOfSubtype.get(product.primary_subtype) ?? null,
@@ -32,6 +33,7 @@ export function applyOverlay(index: RadarIndex, pending: PendingWrite[]): RadarI
       const { body: _body, ...rest } = note;
       notes.set(note.id, rest);
     }
+    for (const comparison of write.comparisons ?? []) comparisons.set(comparison.id, comparison);
     for (const request of write.evalRequests) {
       if (!requests.has(request.id)) requests.set(request.id, { ...request, path: `data/eval-requests/${request.id}.json`, state: 'queued' });
     }
@@ -56,6 +58,14 @@ export function applyOverlay(index: RadarIndex, pending: PendingWrite[]): RadarI
       noteIds.set(id, list);
     }
   }
+  const comparisonIds = new Map<string, string[]>();
+  for (const comparison of comparisons.values()) {
+    for (const id of comparison.products) {
+      const list = comparisonIds.get(id) ?? [];
+      list.push(comparison.id);
+      comparisonIds.set(id, list);
+    }
+  }
   const queued = new Set([...requests.values()].filter(r => r.state === 'queued').map(r => r.product));
 
   const merged = [...products.values()].map(product => ({
@@ -63,6 +73,7 @@ export function applyOverlay(index: RadarIndex, pending: PendingWrite[]): RadarI
     vendor_name: vendors.get(product.vendor)?.name ?? null,
     relations_in: relationsIn.get(product.id) ?? [],
     note_ids: noteIds.get(product.id) ?? [],
+    comparison_ids: comparisonIds.get(product.id) ?? [],
     eval: queued.has(product.id) ? 'queued' as const : product.dossier ? 'done' as const : 'none' as const,
   }));
 
@@ -71,6 +82,7 @@ export function applyOverlay(index: RadarIndex, pending: PendingWrite[]): RadarI
     vendors: [...vendors.values()],
     products: merged,
     notes: sortedNotes,
+    comparisons: [...comparisons.values()],
     eval_requests: [...requests.values()].sort((a, b) => a.requested_at.localeCompare(b.requested_at) || a.id.localeCompare(b.id)),
   };
 }

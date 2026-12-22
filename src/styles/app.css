@@ -354,6 +354,37 @@ pre.raw, .markdown pre {
 .cell-sources summary { cursor: pointer; font-size: 0.85rem; padding: 10px 0; min-height: 40px; }
 .cell-sources ul { padding-left: 1rem; margin: 4px 0; }
 
+.product-summary { max-width: 60ch; margin: 6px 0 10px; }
+
+/* ---------- scorecard ---------- */
+
+.compare-table .narrow-col { width: 4.5rem; min-width: 4.5rem; max-width: 4.5rem; text-align: center; }
+.compare-table .req-col { width: 6.5rem; min-width: 6.5rem; max-width: 6.5rem; font-size: 0.85rem; }
+.compare-table .row-id { font-family: ui-monospace, monospace; font-size: 0.8rem; color: var(--muted); }
+.compare-table .totals-row th, .compare-table .totals-row td { background: var(--surface-2); border-top: 2px solid var(--border); }
+.score-line { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.score-chip {
+  display: inline-flex; align-items: center; justify-content: center; min-width: 40px; min-height: 40px; padding: 0 8px;
+  border-radius: var(--radius); font-weight: 700; font-size: 1.05rem; background: var(--info-bg); color: var(--info-fg); border: 1px solid var(--border);
+}
+.score-chip.unscored { background: transparent; color: var(--muted); font-weight: 400; }
+.score-chip.promised { background: var(--warn-bg); color: var(--warn-fg); border-style: dashed; }
+.promised-hint { font-size: 0.8rem; }
+.scenario-toggle { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 12px; }
+.scenario-toggle .button[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--accent-text); }
+.gap-drivers { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 4px 12px 12px; margin: 16px 0; }
+.gap-list li { padding: 6px 0; }
+
+/* ---------- comparison editor ---------- */
+
+.set-row { border: 1px solid var(--border); border-radius: var(--radius); margin: 12px 0; padding: 8px 12px; background: var(--surface); }
+.set-row > summary { cursor: pointer; font-weight: 600; min-height: 44px; display: flex; align-items: center; gap: 8px; }
+.set-cell { border-top: 1px solid var(--border); padding: 4px 0; }
+.set-cell > summary { cursor: pointer; min-height: 44px; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.inline-actions { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0; }
+.char-count { font-size: 0.85rem; color: var(--muted); text-align: right; margin: 2px 0 0; }
+.char-count.over { color: var(--bad-fg); }
+
 /* ---------- board ---------- */
 
 .inline-filter { display: flex; align-items: center; gap: 8px; margin-top: 8px; }

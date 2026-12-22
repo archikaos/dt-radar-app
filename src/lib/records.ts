@@ -9,9 +9,11 @@ import type { CommitBase, CommitFile, RepoClient } from './client.ts';
 import { excerpt, serializeFrontMatter, serializeJson } from './frontmatter.ts';
 import { evalRequestId, noteId, slugify, truncateSlug, uniqueId } from './slug.ts';
 import type {
-  EvalRequest, IndexProduct, NoteFrontMatter, Product, Proposed, Relation, Taxonomy, Vendor,
+  Comparison, ComparisonCell, EvalRequest, IndexProduct, NoteFrontMatter, Product, Proposed, ProposedCell, Relation, Taxonomy, Vendor,
 } from './types.ts';
-import { subtypeIds, validateEvalRequest, validateNoteFrontMatter, validateProduct, validateVendor } from './validators.ts';
+import {
+  subtypeIds, validateComparison, validateEvalRequest, validateNoteFrontMatter, validateProduct, validateVendor,
+} from './validators.ts';
 
 export interface WriteContext {
   taxonomy: Taxonomy;
@@ -29,9 +31,11 @@ export interface WriteResult {
   vendors: Vendor[];
   notes: OverlayNote[];
   evalRequests: EvalRequest[];
+  /** Comparison sets written; absent in writes recorded by an older version of the app. */
+  comparisons?: Comparison[];
 }
 
-const DERIVED_KEYS = ['type', 'vendor_name', 'relations_in', 'note_ids', 'comparison_ids', 'dossier', 'eval'] as const;
+const DERIVED_KEYS = ['type', 'vendor_name', 'relations_in', 'note_ids', 'comparison_ids', 'evaluated_via', 'dossier', 'eval'] as const;
 
 /** The stored product record, without the fields the index build adds. */
 export function toProductRecord(product: IndexProduct | Product): Product {
@@ -55,6 +59,9 @@ export interface NewProductInput {
   newVendorName?: string;
   newVendorWebsite?: string;
   triggerNote?: string;
+  summary?: string;
+  studios?: string[];
+  adoption_scope?: string;
 }
 
 export function buildProductStub(id: string, name: string, vendorId: string, url: string | undefined, date: string, taxonomy: Taxonomy): Product {
@@ -153,6 +160,30 @@ export interface BasicsPatch {
   aliases: string[];
   tags: string[];
   relations: Relation[];
+  /** Omitted: unchanged. Empty text, an empty list or '' removes the field. */
+  summary?: string;
+  studios?: string[];
+  adoption_scope?: string;
+}
+
+/** Set or remove the optional facets (summary, studios, adoption scope) on a product record. */
+export function applyFacets(product: Product, facets: { summary?: string; studios?: string[]; adoption_scope?: string }): Product {
+  const next: Product = { ...product };
+  if (facets.summary !== undefined) {
+    const summary = facets.summary.trim();
+    if (summary === '') delete next.summary;
+    else next.summary = summary;
+  }
+  if (facets.studios !== undefined) {
+    const studios = [...new Set(facets.studios)];
+    if (studios.length === 0) delete next.studios;
+    else next.studios = studios;
+  }
+  if (facets.adoption_scope !== undefined) {
+    if (facets.adoption_scope === '') delete next.adoption_scope;
+    else next.adoption_scope = facets.adoption_scope;
+  }
+  return next;
 }
 
 export function applyBasics(product: Product, patch: BasicsPatch): Product {
@@ -168,7 +199,11 @@ export function applyBasics(product: Product, patch: BasicsPatch): Product {
   const website = patch.website.trim();
   if (website === '') delete next.website;
   else next.website = website;
-  return next;
+  return applyFacets(next, {
+    ...(patch.summary !== undefined ? { summary: patch.summary } : {}),
+    ...(patch.studios !== undefined ? { studios: patch.studios } : {}),
+    ...(patch.adoption_scope !== undefined ? { adoption_scope: patch.adoption_scope } : {}),
+  });
 }
 
 export interface ProposalSelection {
@@ -176,6 +211,8 @@ export interface ProposalSelection {
   subtype: boolean;
   /** Indexes into proposed.related. */
   related: number[];
+  /** Proposed comparison-set cells to apply. Omitted: none. */
+  cells?: { set: string; row: string }[];
 }
 
 /** Apply the ticked agent proposals to a product. Unknown targets and repeats are skipped. */
@@ -199,6 +236,162 @@ export function applyProposals(product: Product, proposed: Proposed, selection: 
     next.relations = relations;
   }
   return next;
+}
+
+// ---------- comparison sets ----------
+
+/** JSON with object keys sorted, to compare records regardless of key order. */
+export function canonicalJson(value: unknown): string {
+  const sort = (v: unknown): unknown => {
+    if (Array.isArray(v)) return v.map(sort);
+    if (v !== null && typeof v === 'object') {
+      return Object.fromEntries(Object.keys(v as Record<string, unknown>).sort().map(key => [key, sort((v as Record<string, unknown>)[key])]));
+    }
+    return v;
+  };
+  return JSON.stringify(sort(value));
+}
+
+const SET_KEYS = ['id', 'title', 'subtype', 'products', 'status', 'rubric', 'scored_by', 'scored_on', 'scenarios', 'rows', 'notes'];
+const ROW_KEYS = ['id', 'group', 'feature', 'weight', 'requirement', 'note', 'cells'];
+const CELL_KEYS = ['value', 'state', 'source', 'score', 'note', 'promised'];
+
+const trimmed = (text: string | undefined): string | undefined => {
+  const value = text?.trim();
+  return value ? value : undefined;
+};
+/** Keys the app does not know are kept (and then reported by the validator). */
+function extras(value: object, known: string[]): Record<string, unknown> {
+  return Object.fromEntries(Object.entries(value).filter(([key]) => !known.includes(key)));
+}
+
+function cleanCell(cell: ComparisonCell): ComparisonCell {
+  const source = trimmed(cell.source);
+  const note = trimmed(cell.note);
+  const ref = trimmed(cell.promised?.ref);
+  const expected = trimmed(cell.promised?.expected);
+  const promised = cell.promised
+    ? { score: cell.promised.score, basis: cell.promised.basis, ...(ref ? { ref } : {}), ...(expected ? { expected } : {}) }
+    : undefined;
+  return {
+    value: typeof cell.value === 'string' ? (cell.value.trim() === '' ? null : cell.value.trim()) : cell.value,
+    state: cell.state,
+    ...(source ? { source } : {}),
+    ...(cell.score !== undefined ? { score: cell.score } : {}),
+    ...(note ? { note } : {}),
+    ...(promised ? { promised } : {}),
+    ...extras(cell, CELL_KEYS),
+  };
+}
+
+/** The record as stored: text trimmed, empty optional fields dropped, cells in column order. */
+export function cleanComparison(set: Comparison): Comparison {
+  const scoredBy = trimmed(set.scored_by);
+  const scoredOn = trimmed(set.scored_on);
+  const notes = trimmed(set.notes);
+  return {
+    id: set.id,
+    title: set.title.trim(),
+    subtype: set.subtype,
+    products: [...set.products],
+    status: set.status,
+    ...(set.rubric ? { rubric: set.rubric.map(step => ({ score: step.score, label: step.label.trim() })) } : {}),
+    ...(scoredBy ? { scored_by: scoredBy } : {}),
+    ...(scoredOn ? { scored_on: scoredOn } : {}),
+    ...(set.scenarios && set.scenarios.length > 0 ? { scenarios: set.scenarios.map(s => ({ id: s.id.trim(), title: s.title.trim(), rule: s.rule })) } : {}),
+    rows: set.rows.map(row => {
+      const id = trimmed(row.id);
+      const group = trimmed(row.group);
+      const note = trimmed(row.note);
+      const cells: Record<string, ComparisonCell> = {};
+      // Cells of listed products first, in column order; others are kept so the validator reports them.
+      for (const product of set.products) { const cell = row.cells[product]; if (cell) cells[product] = cleanCell(cell); }
+      for (const [product, cell] of Object.entries(row.cells)) if (!(product in cells)) cells[product] = cleanCell(cell);
+      return {
+        ...(id ? { id } : {}),
+        ...(group ? { group } : {}),
+        feature: row.feature.trim(),
+        ...(row.weight !== undefined ? { weight: row.weight } : {}),
+        ...(row.requirement ? { requirement: row.requirement } : {}),
+        ...(note ? { note } : {}),
+        cells,
+        ...extras(row, ROW_KEYS),
+      };
+    }),
+    ...(notes ? { notes } : {}),
+    ...extras(set, SET_KEYS),
+  };
+}
+
+export interface CellMerge {
+  set: Comparison;
+  /** Row ids whose cell was written. */
+  applied: string[];
+  skipped: { row: string; reason: string }[];
+  /** True when the product was appended to the set's products. */
+  addedProduct: boolean;
+}
+
+/**
+ * Write proposed evidence into a comparison set: only value, state and source of
+ * rows[id === rowId].cells[productId] change; score, note and promised are kept. A missing cell is
+ * created. When the set does not list the product yet and a cell is written, the product is appended
+ * to `products`. Rows that no longer exist are skipped.
+ */
+export function mergeProposedCells(set: Comparison, productId: string, proposals: Record<string, ProposedCell>, rowIds: readonly string[] = Object.keys(proposals)): CellMerge {
+  const applied: string[] = [];
+  const skipped: CellMerge['skipped'] = [];
+  const rows = set.rows.map(row => ({ ...row, cells: { ...row.cells } }));
+  for (const rowId of rowIds) {
+    const proposal = proposals[rowId];
+    const row = rows.find(r => r.id === rowId);
+    if (!proposal) { skipped.push({ row: rowId, reason: 'no proposal for this row' }); continue; }
+    if (!row) { skipped.push({ row: rowId, reason: 'no row with this id' }); continue; }
+    const existing = row.cells[productId];
+    if (existing?.score !== undefined && proposal.state === 'not-researched') {
+      skipped.push({ row: rowId, reason: 'the cell is scored and the proposal is "not researched"' });
+      continue;
+    }
+    row.cells[productId] = existing
+      ? { ...existing, value: proposal.value, state: proposal.state, source: proposal.source }
+      : { value: proposal.value, state: proposal.state, source: proposal.source };
+    applied.push(rowId);
+  }
+  if (applied.length === 0) return { set, applied, skipped, addedProduct: false };
+  const addedProduct = !set.products.includes(productId);
+  return { set: { ...set, products: addedProduct ? [...set.products, productId] : set.products, rows }, applied, skipped, addedProduct };
+}
+
+export interface ProposedCellRow {
+  set: string;
+  row: string;
+  setTitle: string;
+  feature: string | null;
+  cell: ProposedCell;
+  /** The cell the set holds now for the product, if any. */
+  current: ComparisonCell | null;
+  /** True when accepting appends the product to the set's products. */
+  addsProduct: boolean;
+  usable: boolean;
+  reason?: string;
+}
+
+/** The proposed comparison cells of a dossier, matched against the sets in the index, for review. */
+export function proposedCellRows(proposed: Proposed, productId: string, comparisons: readonly Comparison[]): ProposedCellRow[] {
+  const out: ProposedCellRow[] = [];
+  for (const [setId, rows] of Object.entries(proposed.comparison_cells ?? {})) {
+    const set = comparisons.find(c => c.id === setId);
+    for (const [rowId, cell] of Object.entries(rows ?? {})) {
+      const row = set?.rows.find(r => r.id === rowId);
+      const current = row?.cells[productId] ?? null;
+      const base = { set: setId, row: rowId, setTitle: set?.title ?? setId, feature: row?.feature ?? null, cell, current, addsProduct: Boolean(set && !set.products.includes(productId)) };
+      if (!set) out.push({ ...base, usable: false, reason: 'the comparison set no longer exists' });
+      else if (!row) out.push({ ...base, usable: false, reason: 'no row with this id' });
+      else if (current?.score !== undefined && cell.state === 'not-researched') out.push({ ...base, usable: false, reason: 'the cell is scored and the proposal is "not researched"' });
+      else out.push({ ...base, usable: true });
+    }
+  }
+  return out;
 }
 
 // ---------- reading before a write ----------
@@ -231,7 +424,7 @@ function check(problems: string[]): void {
 }
 
 function empty(commitSha: string, label: string): WriteResult {
-  return { commitSha, label, products: [], vendors: [], notes: [], evalRequests: [] };
+  return { commitSha, label, products: [], vendors: [], notes: [], evalRequests: [], comparisons: [] };
 }
 
 // ---------- actions ----------
@@ -270,6 +463,34 @@ export async function editProduct(client: RepoClient, context: WriteContext, id:
   return { ...empty(commitSha, `Edited ${next.name}`), products: [next] };
 }
 
+/**
+ * Create a comparison set (`original` null) or replace one. A replaced file must still equal
+ * `original`, the version the editor started from; otherwise the save is a conflict.
+ */
+export async function saveComparison(client: RepoClient, context: WriteContext, set: Comparison, original: Comparison | null): Promise<WriteResult> {
+  const next = cleanComparison(set);
+  if (original && next.id !== original.id) throw new ValidationError(['the id of a comparison set cannot change']);
+  check(validateComparison(next, { taxonomy: context.taxonomy, productIds: context.productIds }));
+  const path = paths.comparison(next.id);
+  const prepared = await prepare(client, [path]);
+  const stored = prepared.texts[path] ?? null;
+  if (original === null) {
+    if (stored !== null) throw new ConflictError(`a comparison set with the id "${next.id}" already exists in the repository. Reload the index and choose another title.`);
+  } else {
+    if (stored === null) throw new ConflictError('the comparison set is no longer in the repository', [path]);
+    let parsed: unknown;
+    try { parsed = JSON.parse(stored); } catch { throw new ValidationError([`the stored file for "${next.id}" is not valid JSON; fix it in the repository first`]); }
+    if (canonicalJson(parsed) !== canonicalJson(original)) throw new ConflictError('the files changed in the repository', [path]);
+    if (canonicalJson(next) === canonicalJson(original)) throw new ValidationError(['nothing was changed']);
+  }
+  const { commitSha } = await client.commitFiles({
+    message: `${original === null ? 'new comparison' : 'comparison'}: ${next.id}`,
+    files: [{ path, content: serializeJson(next) }],
+    base: prepared.base,
+  });
+  return { ...empty(commitSha, `${original === null ? 'New comparison set' : 'Edited comparison set'} "${next.title}"`), comparisons: [next] };
+}
+
 export async function addNote(client: RepoClient, context: WriteContext, input: NoteInput, id: string = noteId(input.date, input.title)): Promise<WriteResult> {
   const front = buildNoteFrontMatter(input, id);
   check(validateNoteFrontMatter(front, { taxonomy: context.taxonomy, productIds: context.productIds }));
@@ -302,7 +523,11 @@ export async function createProduct(
     }
   }
 
-  const product = buildProductStub(id, name, vendorId, url, date, context.taxonomy);
+  const product = applyFacets(buildProductStub(id, name, vendorId, url, date, context.taxonomy), {
+    ...(input.summary !== undefined ? { summary: input.summary } : {}),
+    ...(input.studios !== undefined ? { studios: input.studios } : {}),
+    ...(input.adoption_scope !== undefined ? { adoption_scope: input.adoption_scope } : {}),
+  });
   const request = buildEvalRequest(id, name, url, input.triggerNote?.trim() || undefined, now);
   const problems = [
     ...validateProduct(product, { taxonomy: context.taxonomy, vendorIds: new Set([...context.vendorIds, vendorId]) }),
@@ -350,6 +575,8 @@ export interface AcceptResult {
   write: WriteResult | null;
   /** Set when the merge succeeded but a later step failed; the branch is then kept. */
   warning: string | null;
+  /** Proposed comparison cells that were not applied, with the reason. */
+  skipped: string[];
 }
 
 /** Merge the evaluation branch, apply the ticked proposals in a follow-up commit, delete the branch. */
@@ -375,38 +602,68 @@ export async function acceptEvaluation(client: RepoClient, context: WriteContext
   try {
     return await afterMerge(client, context, input, write);
   } catch (err) {
-    return { write, warning: `The evaluation was merged, but a later step failed: ${describeError(err)} The branch was kept; accept again to retry, or finish by hand.` };
+    return { write, warning: `The evaluation was merged, but a later step failed: ${describeError(err)} The branch was kept; accept again to retry, or finish by hand.`, skipped: [] };
   }
 }
 
 async function afterMerge(client: RepoClient, context: WriteContext, input: AcceptInput, merged: WriteResult): Promise<AcceptResult> {
   let write = merged;
-  let commitSha = merged.commitSha;
-  const wanted = input.selection.status || input.selection.subtype || input.selection.related.length > 0;
-  if (wanted) {
-    const path = paths.product(input.productId);
-    const prepared = await prepare(client, [path]);
-    const current = parseProduct(prepared.texts[path] ?? null, input.productId);
-    const next = applyProposals(current, input.proposed, input.selection, input.date, context);
-    if (JSON.stringify(next) !== JSON.stringify(current)) {
-      const problems = validateProduct(next, { taxonomy: context.taxonomy });
-      if (problems.length > 0) {
-        return { write, warning: `The evaluation was merged, but the proposals were not applied: ${problems.join('; ')}. The branch was kept.` };
+  const skipped: string[] = [];
+  const productWanted = input.selection.status || input.selection.subtype || input.selection.related.length > 0;
+  const cells = input.selection.cells ?? [];
+  if (productWanted || cells.length > 0) {
+    const productPath = paths.product(input.productId);
+    const setIds = [...new Set(cells.map(cell => cell.set))];
+    const prepared = await prepare(client, [...(productWanted ? [productPath] : []), ...setIds.map(paths.comparison)]);
+    const files: CommitFile[] = [];
+    const products: Product[] = [];
+    const comparisons: Comparison[] = [];
+
+    if (productWanted) {
+      const current = parseProduct(prepared.texts[productPath] ?? null, input.productId);
+      const next = applyProposals(current, input.proposed, input.selection, input.date, context);
+      if (JSON.stringify(next) !== JSON.stringify(current)) {
+        const problems = validateProduct(next, { taxonomy: context.taxonomy });
+        if (problems.length > 0) {
+          return { write, warning: `The evaluation was merged, but the proposals were not applied: ${problems.join('; ')}. The branch was kept.`, skipped };
+        }
+        files.push({ path: productPath, content: serializeJson(next) });
+        products.push(next);
       }
-      ({ commitSha } = await client.commitFiles({
-        message: `accept: apply proposals to ${input.productId}`,
-        files: [{ path, content: serializeJson(next) }],
-        base: prepared.base,
-      }));
-      write = { ...write, commitSha, products: [next] };
+    }
+
+    for (const setId of setIds) {
+      const rowIds = cells.filter(cell => cell.set === setId).map(cell => cell.row);
+      const skip = (reason: string, rows: readonly string[] = rowIds) => { for (const row of rows) skipped.push(`${setId} / ${row}: ${reason}`); };
+      const proposals = input.proposed.comparison_cells?.[setId];
+      const text = prepared.texts[paths.comparison(setId)] ?? null;
+      if (!proposals) { skip('no proposal for this set'); continue; }
+      if (text === null) { skip('the comparison set no longer exists'); continue; }
+      let current: Comparison;
+      try { current = JSON.parse(text) as Comparison; } catch { skip('the stored set is not valid JSON'); continue; }
+      if (!Array.isArray(current.rows) || !Array.isArray(current.products)) { skip('the stored set has no rows'); continue; }
+      const result = mergeProposedCells(current, input.productId, proposals, rowIds);
+      for (const item of result.skipped) skip(item.reason, [item.row]);
+      if (result.applied.length === 0) continue;
+      // Only problems the merge introduces block it; the stored set may already have others.
+      const before = new Set(validateComparison(current, { taxonomy: context.taxonomy }));
+      const introduced = validateComparison(result.set, { taxonomy: context.taxonomy }).filter(problem => !before.has(problem));
+      if (introduced.length > 0) { skip(`would make the set invalid (${introduced.join('; ')})`, result.applied); continue; }
+      files.push({ path: paths.comparison(setId), content: serializeJson(result.set) });
+      comparisons.push(result.set);
+    }
+
+    if (files.length > 0) {
+      const { commitSha } = await client.commitFiles({ message: `accept: apply proposals to ${input.productId}`, files, base: prepared.base });
+      write = { ...write, commitSha, products, comparisons };
     }
   }
   try {
     await client.deleteBranch(input.branch);
   } catch (err) {
-    return { write, warning: `The evaluation was accepted, but the branch ${input.branch} could not be deleted: ${describeError(err)} Reject it from the review queue to remove it.` };
+    return { write, warning: `The evaluation was accepted, but the branch ${input.branch} could not be deleted: ${describeError(err)} Reject it from the review queue to remove it.`, skipped };
   }
-  return { write, warning: null };
+  return { write, warning: null, skipped };
 }
 
 export async function rejectEvaluation(client: RepoClient, branch: string): Promise<void> {

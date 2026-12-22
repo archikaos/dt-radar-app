@@ -29,6 +29,7 @@ export class DemoClient implements RepoClient {
       main.set(path, serializeFrontMatter(front, demoNoteBodies[note.id] ?? ''));
     }
     for (const [id, dossier] of Object.entries(demoDossiers)) main.set(paths.dossier(id), serializeJson(dossier));
+    for (const comparison of demoIndex.comparisons) main.set(paths.comparison(comparison.id), serializeJson(comparison));
 
     const index = new Map<string, string>();
     index.set(paths.index, JSON.stringify(demoIndex));

@@ -1,6 +1,7 @@
 // Everything the app keeps on the device. All keys start with "radar.".
 //   localStorage   radar.connection  owner, repo, token, optional expiry reminder
 //   localStorage   radar.noteDraft   the note being written
+//   localStorage   radar.setDraft.<id or new>   a comparison set being edited
 //   sessionStorage radar.pending     own writes not yet in the index
 
 import type { PendingWrite } from './overlay.ts';
@@ -50,6 +51,11 @@ export function saveConnection(connection: Connection): void { write(local(), CO
 export function loadDraft<T>(): T | null { return read<T>(local(), DRAFT_KEY); }
 export function saveDraft(draft: unknown): void { write(local(), DRAFT_KEY, draft); }
 export function clearDraft(): void { remove(local(), DRAFT_KEY); }
+
+const setDraftKey = (key: string) => `${PREFIX}setDraft.${key}`;
+export function loadSetDraft<T>(key: string): T | null { return read<T>(local(), setDraftKey(key)); }
+export function saveSetDraft(key: string, draft: unknown): void { write(local(), setDraftKey(key), draft); }
+export function clearSetDraft(key: string): void { remove(local(), setDraftKey(key)); }
 
 export function loadPending(scope: string): PendingWrite[] {
   const value = read<{ scope: string; writes: PendingWrite[] }>(session(), PENDING_KEY);

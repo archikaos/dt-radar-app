@@ -13,6 +13,7 @@ export interface ProductFilters {
   statuses: string[];
   vendor: string;
   platform: string;
+  studio: string;
   needsReview: boolean;
   hasDossier: boolean;
   sort: SortKey;
@@ -20,7 +21,7 @@ export interface ProductFilters {
 }
 
 export const DEFAULT_FILTERS: ProductFilters = {
-  q: '', type: '', subtype: '', statuses: [], vendor: '', platform: '',
+  q: '', type: '', subtype: '', statuses: [], vendor: '', platform: '', studio: '',
   needsReview: false, hasDossier: false, sort: 'name', grouped: false,
 };
 
@@ -35,6 +36,7 @@ export function parseFilters(params: URLSearchParams): ProductFilters {
     statuses: (params.get('status') ?? '').split(',').filter(Boolean),
     vendor: params.get('vendor') ?? '',
     platform: params.get('platform') ?? '',
+    studio: params.get('studio') ?? '',
     needsReview: params.get('review') === '1',
     hasDossier: params.get('dossier') === '1',
     sort: sort && SORTS.includes(sort) ? sort : 'name',
@@ -50,6 +52,7 @@ export function serializeFilters(filters: ProductFilters): URLSearchParams {
   if (filters.statuses.length > 0) params.set('status', filters.statuses.join(','));
   if (filters.vendor) params.set('vendor', filters.vendor);
   if (filters.platform) params.set('platform', filters.platform);
+  if (filters.studio) params.set('studio', filters.studio);
   if (filters.needsReview) params.set('review', '1');
   if (filters.hasDossier) params.set('dossier', '1');
   if (filters.sort !== 'name') params.set('sort', filters.sort);
@@ -59,7 +62,7 @@ export function serializeFilters(filters: ProductFilters): URLSearchParams {
 
 export function activeFilterCount(filters: ProductFilters): number {
   return [
-    filters.type, filters.subtype, filters.vendor, filters.platform,
+    filters.type, filters.subtype, filters.vendor, filters.platform, filters.studio,
     filters.statuses.length > 0, filters.needsReview, filters.hasDossier,
   ].filter(Boolean).length;
 }
@@ -88,6 +91,7 @@ export function filterProducts(products: IndexProduct[], filters: ProductFilters
     if (filters.statuses.length > 0 && !filters.statuses.includes(product.status)) return false;
     if (filters.vendor && product.vendor !== filters.vendor) return false;
     if (filters.platform && !product.host_platforms.includes(filters.platform)) return false;
+    if (filters.studio && !(product.studios ?? []).includes(filters.studio)) return false;
     if (filters.needsReview && !needsReview(product)) return false;
     if (filters.hasDossier && product.dossier === null) return false;
     return true;

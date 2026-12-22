@@ -164,6 +164,7 @@ export function ProductDetail() {
   const subtype = subtypes.get(product.primary_subtype);
   const notes = product.note_ids.map(noteId => index.notes.find(n => n.id === noteId)).filter((n): n is IndexNote => Boolean(n));
   const base = `/products/${encodeURIComponent(product.id)}`;
+  const sets = index.comparisons.filter(c => c.products.includes(product.id));
   const tabLabels: Record<Tab, string> = {
     dossier: 'Dossier', notes: `Notes (${notes.length})`, related: 'Related', history: `History (${product.status_history.length})`, raw: 'Raw',
   };
@@ -185,6 +186,7 @@ export function ProductDetail() {
           {subtype ? <><Link to={`/products?type=${encodeURIComponent(subtype.typeId)}`}>{subtype.typeLabel}</Link> / <Link to={`/products?type=${encodeURIComponent(subtype.typeId)}&subtype=${encodeURIComponent(subtype.id)}`}>{subtype.label}</Link></> : product.primary_subtype}
           {product.secondary_subtypes.map(s => <span key={s} className="muted"> · also {subtypes.get(s)?.label ?? s}</span>)}
         </p>
+        {product.summary && <p className="product-summary">{product.summary}</p>}
         <div className="detail-head">
           <StatusBadge status={product.status} taxonomy={index.taxonomy} />
           <span>{product.vendor_name ?? product.vendor}</span>
@@ -199,6 +201,12 @@ export function ProductDetail() {
           {product.aliases.length > 0 && <div><dt>Aliases</dt><dd>{product.aliases.join(', ')}</dd></div>}
           {product.previous_names.length > 0 && <div><dt>Previous names</dt><dd>{product.previous_names.join(', ')}</dd></div>}
           {product.tags.length > 0 && <div><dt>Tags</dt><dd>{product.tags.join(', ')}</dd></div>}
+          <div><dt>Studios</dt><dd>{(product.studios?.length ?? 0) > 0 ? product.studios?.map(humanize).join(', ') : <span className="muted">Not recorded</span>}</dd></div>
+          <div><dt>Adoption scope</dt><dd>{product.adoption_scope ? humanize(product.adoption_scope) : <span className="muted">Not recorded</span>}</dd></div>
+          <div><dt>Evaluated via</dt><dd>{product.evaluated_via.length > 0 ? product.evaluated_via.map(humanize).join(', ') : <span className="muted">No evaluation notes</span>}</dd></div>
+          {sets.length > 0 && (
+            <div><dt>Comparison sets</dt><dd>{sets.map((set, i) => <span key={set.id}>{i > 0 && ', '}<Link to={`/compare?set=${encodeURIComponent(set.id)}`}>{set.title}</Link></span>)}</dd></div>
+          )}
         </dl>
         {(product.needs_review?.length ?? 0) > 0 && (
           <div className="callout tone-warn">

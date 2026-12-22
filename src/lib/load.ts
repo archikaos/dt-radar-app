@@ -37,7 +37,16 @@ function normalizeTaxonomy(raw: unknown): Taxonomy | null {
       group: text(status.group, 'pipeline'),
     })),
     enums,
+    ...(scoring(raw.scoring) ? { scoring: scoring(raw.scoring) as NonNullable<Taxonomy['scoring']> } : {}),
   };
+}
+
+function scoring(raw: unknown): Taxonomy['scoring'] | null {
+  if (!isRecord(raw) || !Array.isArray(raw.rubric)) return null;
+  const rubric = raw.rubric.filter(isRecord)
+    .filter(step => typeof step.score === 'number' && Number.isInteger(step.score))
+    .map(step => ({ score: step.score as number, label: text(step.label, String(step.score)) }));
+  return rubric.length >= 2 ? { rubric } : null;
 }
 
 export function normalizeIndex(raw: unknown): RadarIndex {
@@ -82,6 +91,7 @@ export function normalizeIndex(raw: unknown): RadarIndex {
       tags: list<string>(p.tags),
       note_ids: list<string>(p.note_ids),
       comparison_ids: list<string>(p.comparison_ids),
+      evaluated_via: list<string>(p.evaluated_via),
       type: typeof p.type === 'string' ? p.type : null,
       vendor_name: typeof p.vendor_name === 'string' ? p.vendor_name : null,
       dossier: isRecord(p.dossier) ? p.dossier : null,

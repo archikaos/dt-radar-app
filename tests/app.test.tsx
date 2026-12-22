@@ -127,3 +127,68 @@ describe('Dossier component with hostile content', () => {
     expect(screen.getByText('c-404 (claim missing)')).toBeTruthy();
   });
 });
+
+describe('scorecards and product facets in the app', () => {
+  it('shows a scored set with totals, a dash for unscored cells, the scenario toggle and gap drivers', async () => {
+    renderApp('/compare?set=sheet-editor-scorecard');
+    const card = await screen.findByRole('region', { name: 'Scorecard' });
+    expect(within(card).getByText('47 / 60 (7 scored)')).toBeTruthy();
+    expect(within(card).getByText('33 / 60 (7 scored)')).toBeTruthy();
+    expect(within(card).getByText('— (0 scored)')).toBeTruthy();
+    expect(within(card).getAllByLabelText('Not scored').length).toBe(7);
+    expect(within(card).getAllByTitle('Excellent capability').length).toBeGreaterThan(0);
+    const gap = screen.getByRole('region', { name: 'What drives the gap' });
+    expect(within(gap).getAllByRole('listitem')[0]?.textContent).toContain('S1 Pivot tables: Acme Sheets ahead by 10');
+    expect(screen.getByRole('link', { name: 'Edit set' }).getAttribute('href')).toBe('/compare/sheet-editor-scorecard/edit');
+
+    fireEvent.click(screen.getByRole('button', { name: 'With vendor commitments' }));
+    expect(await within(card).findByText('43 / 60 (7 scored)')).toBeTruthy();
+    expect(within(gap).getAllByRole('listitem')[0]?.textContent).toContain('S3 Shared editing');
+  });
+
+  it('offers a new set from a subtype and saves it', async () => {
+    renderApp('/compare?subtype=sheet-editor');
+    const link = await screen.findByRole('link', { name: 'New set from this subtype' });
+    expect(link.getAttribute('href')).toBe('/compare/new?subtype=sheet-editor');
+    cleanup();
+    renderApp('/compare/new?subtype=sheet-editor');
+    expect(await screen.findByRole('heading', { level: 1, name: 'New comparison set' })).toBeTruthy();
+    fireEvent.change(screen.getByLabelText('Title'), { target: { value: 'Sheet editors' } });
+    // The id must not collide with the existing "sheet-editors" set.
+    expect(screen.getByText(/Id: sheet-editors-2/)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Add criterion' }));
+    fireEvent.change(screen.getByLabelText('Criterion'), { target: { value: 'Exports pdf' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save set' }));
+    expect(await screen.findByText('Comparison set saved.')).toBeTruthy();
+    expect(await screen.findByRole('option', { name: 'Sheet editors', selected: true })).toBeTruthy();
+    expect(localStorage.getItem('radar.setDraft.new')).toBeNull();
+  });
+
+  it('blocks an invalid set with inline problems and keeps the draft', async () => {
+    renderApp('/compare/sheet-editor-scorecard/edit');
+    expect(await screen.findByRole('heading', { level: 1, name: 'Edit set: Sheet editor scorecard' })).toBeTruthy();
+    fireEvent.change(screen.getAllByLabelText('Row id')[1] as HTMLElement, { target: { value: 'S1' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save set' }));
+    expect(await screen.findByText(/duplicate row id "S1"/)).toBeTruthy();
+    expect(localStorage.getItem('radar.setDraft.sheet-editor-scorecard')).not.toBeNull();
+  });
+
+  it('shows the product facets and filters by studio', async () => {
+    renderApp('/products/acme-sheets');
+    expect(await screen.findByText(/Edits tabular sheets with formulas and pivot tables/)).toBeTruthy();
+    expect(screen.getByText('Education, Healthcare')).toBeTruthy();
+    expect(screen.getByText('Studio')).toBeTruthy();
+    expect(screen.getByText('Demo')).toBeTruthy();
+    expect(screen.getByRole('link', { name: 'Sheet editor scorecard' })).toBeTruthy();
+    cleanup();
+    renderApp('/products?studio=workplace');
+    expect(await screen.findByText('1 of 7 products')).toBeTruthy();
+  });
+
+  it('lists proposed comparison cells on the review screen', async () => {
+    renderApp(`/review/branch?ref=${encodeURIComponent('eval/acme-pixel-queue-2026-05-03')}`);
+    expect(await screen.findByRole('heading', { name: 'Proposed comparison cells' })).toBeTruthy();
+    expect(screen.getAllByText(/adds Acme Pixel Queue to Render pipeline/).length).toBe(3);
+    expect(screen.getByText(/skipped: no row with this id/)).toBeTruthy();
+  });
+});
