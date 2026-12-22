@@ -20,6 +20,11 @@ into the app on their own device.
 - Shows evaluation requests and evaluation branches awaiting review, and accepts (merges) or rejects
   (deletes) an evaluation branch.
 - Board view: products by status group.
+- Shows a product's timeline: dated updates (releases, pricing, roadmap items and so on) extracted from
+  captured text, newest first, each with its quote and the original text. An entry can be retracted with
+  a reason; it stays in the repository and is no longer shown.
+- Inbox: captured text in which no product was recognised. Assign it to products (it is then read again
+  on the next workstation run) or dismiss it.
 
 ## How it talks to the data repository
 
@@ -28,7 +33,7 @@ All requests go to `https://api.github.com`. No other host is contacted.
 | Purpose | Request |
 |---|---|
 | Read the index and dossiers | `GET /repos/{owner}/{repo}/contents/{path}?ref=index` with the raw media type, `cache: 'no-store'` |
-| Read a note body or a record | the same endpoint at `ref=main` |
+| Read a note body, the text of a capture, or a record | the same endpoint at `ref=main` |
 | Write | one Git Data commit per action: read `git/ref/heads/main`, read the commit, `POST git/trees` (with `base_tree`), `POST git/commits`, `PATCH git/refs/heads/main` with `force: false` |
 | Review queue | `GET git/matching-refs/heads/eval/`, `GET compare/main...{branch}`, `POST merges`, `DELETE git/refs/heads/{branch}` |
 
@@ -80,7 +85,9 @@ To revoke a token, delete it on the same GitHub settings page. To remove it from
   from web pages. Record values are rendered as text. Markdown is rendered with `marked` and then
   sanitized with `DOMPurify`: raw HTML is shown as text, images are not loaded (a link is shown instead),
   links are limited to `http`, `https` and `mailto` and open with `rel="noopener noreferrer"`.
-- The app writes only under `data/` in the data repository.
+- The app writes only under `data/` in the data repository (and the two migration files a merge updates).
+  Under `data/updates/` and `data/captures/` it writes only `data/updates/<product-id>.json` and
+  `data/captures/<yyyy>/<capture-id>.md`.
 - "Forget this device" removes the app's `localStorage` and `sessionStorage` entries (keys starting with
   `radar.`) and deletes the origin's Cache Storage.
 
@@ -135,6 +142,7 @@ src/lib/markdown.ts      Markdown rendering and sanitizing, URL checks
 src/lib/filters.ts       product search, filters, sorting, grouping, near-duplicate check
 src/lib/compare.ts       rows of the comparison table
 src/lib/overlay.ts       own writes laid over the index until it is rebuilt
+src/lib/timeline.ts      product timelines and captures: ordering, labels, retract, assign, dismiss
 src/lib/load.ts          reading and normalizing the index and dossiers
 src/lib/storage.ts       what is kept on the device
 src/state/store.tsx      application state
@@ -150,10 +158,13 @@ public/robots.txt        disallow all
 ## Data contract
 
 The app expects, on the branch `index` of the data repository, an `index.json` with `index_schema: 1`
-(taxonomy, form, vendors, products, notes, comparisons, eval requests) and `dossiers/<id>.json`; and on
+(taxonomy, form, vendors, products, notes, comparisons, eval requests, and optionally captures, with
+`updates` and `capture_ids` on each product; an index without these three is read as having none) and
+`dossiers/<id>.json`; and on
 `main` the files `data/products/<id>.json`, `data/vendors/<id>.json`,
 `data/notes/<yyyy>/<yyyy-mm-dd>-<slug>-<rand4>.md`, `data/eval-requests/<product-id>-<yyyymmddThhmmssZ>.json`
-and `data/dossiers/<id>.json`. Evaluation results awaiting review are branches named `eval/...`.
+`data/dossiers/<id>.json`, `data/updates/<product-id>.json` and
+`data/captures/<yyyy>/<yyyy-mm-dd>-<slug>-<rand4>.md`. Evaluation results awaiting review are branches named `eval/...`.
 
 ## Deployment
 

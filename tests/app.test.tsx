@@ -231,3 +231,102 @@ describe('merging duplicates', () => {
     expect(screen.getByText(/kept separate \(It is software\)/)).toBeTruthy();
   });
 });
+
+describe('timeline and inbox', () => {
+  const open = (summary: HTMLElement) => {
+    const details = summary.closest('details') as HTMLDetailsElement;
+    details.open = true;
+    fireEvent(details, new Event('toggle'));
+  };
+
+  it('shows a product timeline newest first with type, promise and state markers, and the original text', async () => {
+    renderApp('/products/acme-sheets?tab=timeline');
+    expect(await screen.findByRole('tab', { name: 'Timeline (3)' })).toBeTruthy();
+    const items = screen.getAllByRole('listitem').filter(li => li.classList.contains('timeline-entry'));
+    expect(items.map(li => li.querySelector('.note-date')?.textContent)).toEqual(['2026-07-01', '2026-04-20', '2026-04-19']);
+    const [pricing, roadmap, release] = items as [HTMLElement, HTMLElement, HTMLElement];
+    expect(within(pricing).getByText('Pricing')).toBeTruthy();
+    expect(within(pricing).getByText('The price of a seat rises from $120 to $135 per year on 1 July 2026.')).toBeTruthy();
+    expect(within(pricing).queryByText('Promised, not released')).toBeNull();
+    expect(within(roadmap).getByText('Roadmap')).toBeTruthy();
+    expect(within(roadmap).getByText('Promised, not released')).toBeTruthy();
+    expect(within(roadmap).getByText('Version 5')).toBeTruthy();
+    expect(within(release).getByText('Vendor claim')).toBeTruthy();
+    expect(within(release).getByText('Version 4.2')).toBeTruthy();
+
+    open(within(release).getByText('Quote and original text'));
+    expect(within(release).getByText('Acme Sheets 4.2 was released on 19 April 2026. It adds export of sheet lists to .xlsx files.')).toBeTruthy();
+    expect(within(release).getByText('Acme Sheets 4.2 is out')).toBeTruthy();
+    expect(within(release).getByText('Newsletter')).toBeTruthy();
+    const text = await waitFor(() => {
+      const pre = release.querySelector('pre.capture-text');
+      if (!pre) throw new Error('capture text not loaded');
+      return pre;
+    });
+    expect(text.textContent).toContain('Coming later in 2026: a batch renumbering command is planned for version 5.');
+  });
+
+  it('says so when a product has no updates', async () => {
+    renderApp('/products/globex-grid?tab=timeline');
+    expect(await screen.findByText('No updates are recorded for this product.')).toBeTruthy();
+    expect(screen.getByRole('tab', { name: 'Timeline (0)' })).toBeTruthy();
+  });
+
+  it('retracts an entry with a reason and takes it off the timeline', async () => {
+    const client = new DemoClient();
+    renderApp('/products/acme-sheets?tab=timeline', client);
+    await screen.findByRole('tab', { name: 'Timeline (3)' });
+    const pricing = screen.getAllByRole('listitem').find(li => li.classList.contains('timeline-entry') && li.textContent?.includes('Pricing')) as HTMLElement;
+    fireEvent.click(within(pricing).getByRole('button', { name: 'Retract' }));
+    fireEvent.click(within(pricing).getByRole('button', { name: 'Retract entry' }));
+    expect((await within(pricing).findByRole('alert')).textContent).toContain('Give a reason');
+    fireEvent.change(within(pricing).getByLabelText('Reason for retracting'), { target: { value: 'The price list was withdrawn' } });
+    fireEvent.click(within(pricing).getByRole('button', { name: 'Retract entry' }));
+    expect(await screen.findByRole('tab', { name: 'Timeline (2)' })).toBeTruthy();
+    expect(screen.getByText('Entry retracted.')).toBeTruthy();
+    expect(screen.getByText('1 retracted entry is not shown.')).toBeTruthy();
+    expect(screen.queryByText('Pricing')).toBeNull();
+    const stored = JSON.parse((await client.readFile('data/updates/acme-sheets.json', 'main'))?.text ?? '{}') as { entries: { id: string; retracted?: { reason: string } }[] };
+    expect(stored.entries).toHaveLength(3);
+    expect(stored.entries.find(e => e.id === 'u-002')?.retracted?.reason).toBe('The price list was withdrawn');
+  });
+
+  it('lists captures that are not filed, with a count in the navigation, and assigns one to a product', async () => {
+    const client = new DemoClient();
+    renderApp('/inbox', client);
+    expect(await screen.findByRole('heading', { level: 1, name: 'Inbox' })).toBeTruthy();
+    expect(screen.getByText(/The workstation reads it again on its next run and files the updates\./)).toBeTruthy();
+    expect(screen.getByText('1 not filed.')).toBeTruthy();
+    expect(screen.getAllByRole('link', { name: /^Inbox/ })[0]?.querySelector('.count')?.textContent).toBe('1');
+    expect(screen.getByRole('heading', { level: 3, name: 'Offline mode for the grid tool?' })).toBeTruthy();
+    expect(screen.getByText('Chat')).toBeTruthy();
+    expect(screen.queryByText('Acme Sheets 4.2 is out')).toBeNull();
+
+    open(screen.getByText('Full text'));
+    await waitFor(() => expect(document.querySelector('pre.capture-text')?.textContent).toContain('No version or date was given.'));
+
+    fireEvent.click(screen.getByRole('button', { name: 'Assign products' }));
+    expect((screen.getByRole('button', { name: 'Assign' }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.change(screen.getByLabelText('Products this text is about'), { target: { value: 'grid' } });
+    fireEvent.click(await screen.findByRole('button', { name: /Globex Grid/ }));
+    expect(screen.queryByLabelText('Relevance of Globex Grid')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Assign' }));
+    expect(await screen.findByText('No captures are waiting.')).toBeTruthy();
+    expect(screen.getByText('0 not filed.')).toBeTruthy();
+    expect(screen.getAllByRole('link', { name: /^Inbox/ })[0]?.querySelector('.count')).toBeNull();
+    const stored = (await client.readFile('data/captures/2026/2026-04-28-offline-mode-rumour-e5f6.md', 'main'))?.text ?? '';
+    expect(stored).toContain('"triage": "pending"');
+    expect(stored).toContain('"globex-grid"');
+    expect(stored).toContain('No version or date was given. Synthetic text.');
+  });
+
+  it('dismisses a capture after a confirmation', async () => {
+    const client = new DemoClient();
+    renderApp('/inbox', client);
+    fireEvent.click(await screen.findByRole('button', { name: 'Dismiss' }));
+    expect(screen.getByText(/stays in the repository, leaves this list and is not filed/)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Dismiss capture' }));
+    expect(await screen.findByText('No captures are waiting.')).toBeTruthy();
+    expect((await client.readFile('data/captures/2026/2026-04-28-offline-mode-rumour-e5f6.md', 'main'))?.text).toContain('"triage": "dismissed"');
+  });
+});

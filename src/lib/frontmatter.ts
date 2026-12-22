@@ -40,6 +40,29 @@ export function serializeFrontMatter(front: object, body: string): string {
   return `${FENCE}\n${JSON.stringify(front, null, 2)}\n${FENCE}\n\n${text}\n`;
 }
 
+/**
+ * The same file with another front matter object. Everything after the closing '---' line is kept
+ * byte for byte (line endings, blank lines, trailing whitespace), unlike serializeFrontMatter, which
+ * normalizes the body. Used for captures, whose text must stay exactly as received.
+ */
+export function replaceFrontMatter(text: string, front: object): string {
+  const clean = text.replace(/^\uFEFF/, '');
+  const fence = /^---[ \t]*\r?$/;
+  let start = 0;
+  let line = 0;
+  for (;;) {
+    const next = clean.indexOf('\n', start);
+    const end = next === -1 ? clean.length : next;
+    const content = clean.slice(start, end);
+    if (line === 0 && !fence.test(content)) throw new FrontMatterError("front matter: first line must be '---'");
+    if (line > 0 && fence.test(content)) return `${FENCE}\n${JSON.stringify(front, null, 2)}\n${FENCE}${clean.slice(end)}`;
+    if (next === -1) break;
+    start = next + 1;
+    line += 1;
+  }
+  throw new FrontMatterError("front matter: closing '---' line not found");
+}
+
 /** Plain-text excerpt of a Markdown body: whitespace collapsed, cut at `max` characters. */
 export function excerpt(body: string, max = 280): string {
   const flat = body.replace(/\s+/g, ' ').trim();

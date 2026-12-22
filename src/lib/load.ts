@@ -59,6 +59,8 @@ export function normalizeIndex(raw: unknown): RadarIndex {
   type P = RadarIndex['products'][number];
   type N = RadarIndex['notes'][number];
   type C = RadarIndex['comparisons'][number];
+  type U = P['updates'][number];
+  type K = RadarIndex['captures'][number];
   return {
     index_schema: 1,
     built_from: text(raw.built_from),
@@ -96,6 +98,18 @@ export function normalizeIndex(raw: unknown): RadarIndex {
       vendor_name: typeof p.vendor_name === 'string' ? p.vendor_name : null,
       dossier: isRecord(p.dossier) ? p.dossier : null,
       eval: p.eval === 'queued' || p.eval === 'done' ? p.eval : 'none',
+      // Absent in an index built before timelines existed.
+      updates: list<U>(p.updates).filter(u => isRecord(u) && typeof u.id === 'string').map(u => ({
+        ...u,
+        date: text(u.date),
+        recorded: text(u.recorded),
+        type: text(u.type, 'other'),
+        statement: text(u.statement),
+        quote: text(u.quote),
+        capture: text(u.capture),
+        state: text(u.state),
+      })),
+      capture_ids: list<unknown>(p.capture_ids).filter(id => typeof id === 'string') as string[],
     })),
     notes: list<N>(raw.notes).filter(n => isRecord(n) && typeof n.id === 'string').map(n => ({
       ...n,
@@ -114,6 +128,19 @@ export function normalizeIndex(raw: unknown): RadarIndex {
       rows: list<C['rows'][number]>(c.rows).filter(r => isRecord(r) && isRecord(r.cells)),
     })),
     eval_requests: list<RadarIndex['eval_requests'][number]>(raw.eval_requests).filter(r => isRecord(r) && typeof r.id === 'string'),
+    // Absent in an index built before captures existed.
+    captures: list<K>(raw.captures).filter(c => isRecord(c) && typeof c.id === 'string').map(c => ({
+      ...c,
+      date: text(c.date),
+      received: text(c.received),
+      channel: text(c.channel),
+      origin: text(c.origin, 'other'),
+      subject: text(c.subject, c.id),
+      products: list<unknown>(c.products).filter(id => typeof id === 'string') as string[],
+      triage: text(c.triage),
+      path: text(c.path, paths.capture(c.id)),
+      excerpt: text(c.excerpt),
+    })),
   };
 }
 

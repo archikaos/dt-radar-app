@@ -2,6 +2,7 @@ import { useEffect } from 'react';
 import { Link, NavLink, Outlet, useLocation } from 'react-router-dom';
 import { config } from '../config.ts';
 import { daysUntil } from '../lib/storage.ts';
+import { inboxOf } from '../lib/timeline.ts';
 import { useApp } from '../state/store.tsx';
 import { ErrorBoundary, ErrorNote, Skeleton } from './ui.tsx';
 
@@ -10,6 +11,7 @@ const NAV = [
   { to: '/board', label: 'Board' },
   { to: '/compare', label: 'Compare' },
   { to: '/review', label: 'Review' },
+  { to: '/inbox', label: 'Inbox' },
   { to: '/settings', label: 'Settings' },
 ];
 
@@ -19,6 +21,7 @@ export function Layout() {
   const index = app.index;
   const expiresIn = daysUntil(app.connection?.expiry);
   const queued = index?.eval_requests.filter(r => r.state === 'queued').length ?? 0;
+  const notFiled = index ? inboxOf(index).length : 0;
   const onNoteForm = location.pathname.startsWith('/notes/new');
   const { notice, setNotice } = app;
 
@@ -38,6 +41,7 @@ export function Layout() {
             <NavLink key={item.to} to={item.to} className={({ isActive }) => (isActive ? 'active' : '')}>
               {item.label}
               {item.to === '/review' && queued > 0 && <span className="count" aria-label={`${queued} queued`}>{queued}</span>}
+              {item.to === '/inbox' && notFiled > 0 && <span className="count" aria-label={`${notFiled} not filed`}>{notFiled}</span>}
             </NavLink>
           ))}
         </nav>
@@ -88,6 +92,7 @@ export function Layout() {
           <NavLink key={item.to} to={item.to} className={({ isActive }) => (isActive ? 'active' : '')}>
             {item.label}
             {item.to === '/review' && queued > 0 && <span className="count">{queued}</span>}
+            {item.to === '/inbox' && notFiled > 0 && <span className="count">{notFiled}</span>}
           </NavLink>
         ))}
       </nav>

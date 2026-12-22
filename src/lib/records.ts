@@ -6,17 +6,19 @@
 import { config, paths } from '../config.ts';
 import { ConflictError, describeError, RepoError, ValidationError } from './client.ts';
 import type { CommitBase, CommitFile, RepoClient } from './client.ts';
-import { excerpt, parseFrontMatter, serializeFrontMatter, serializeJson } from './frontmatter.ts';
+import { excerpt, parseFrontMatter, replaceFrontMatter, serializeFrontMatter, serializeJson } from './frontmatter.ts';
 import {
   declinePlanEntry, isOpenEntry, markPlanMerged, mergeProducts, parsePlan, remapMigrationMap, repoFromTexts, serializePlan,
 } from './merge.ts';
 import type { MergeResult, PlanEntry } from './merge.ts';
 import { evalRequestId, noteId, slugify, truncateSlug, uniqueId } from './slug.ts';
+import { assignCapture, dismissCapture, REASON_MAX, retractEntry } from './timeline.ts';
 import type {
-  Comparison, ComparisonCell, EvalRequest, IndexProduct, NoteFrontMatter, Product, Proposed, ProposedCell, RadarIndex, Relation, Taxonomy, Vendor,
+  CaptureFrontMatter, Comparison, ComparisonCell, EvalRequest, IndexProduct, NoteFrontMatter, Product, Proposed, ProposedCell, RadarIndex, Relation, Taxonomy,
+  UpdatesFile, Vendor,
 } from './types.ts';
 import {
-  subtypeIds, validateComparison, validateEvalRequest, validateNoteFrontMatter, validateProduct, validateVendor,
+  subtypeIds, validateCaptureFrontMatter, validateComparison, validateEvalRequest, validateNoteFrontMatter, validateProduct, validateUpdatesFile, validateVendor,
 } from './validators.ts';
 
 export interface WriteContext {
@@ -43,9 +45,13 @@ export interface WriteResult {
   removedComparisons?: string[];
   /** Removed product id -> kept product id, when the removed product's dossier moved to the kept one. */
   dossierMoves?: Record<string, string>;
+  /** Timeline files written (data/updates/<product-id>.json), whole. */
+  updates?: UpdatesFile[];
+  /** Front matter of capture files written; the text of a capture never changes. */
+  captures?: CaptureFrontMatter[];
 }
 
-const DERIVED_KEYS = ['type', 'vendor_name', 'relations_in', 'note_ids', 'comparison_ids', 'evaluated_via', 'dossier', 'eval'] as const;
+const DERIVED_KEYS = ['type', 'vendor_name', 'relations_in', 'note_ids', 'comparison_ids', 'evaluated_via', 'dossier', 'eval', 'updates', 'capture_ids'] as const;
 
 /** The stored product record, without the fields the index build adds. */
 export function toProductRecord(product: IndexProduct | Product): Product {
@@ -898,4 +904,87 @@ export async function declineMerge(client: RepoClient, input: { index: number; p
     base: prepared.base,
   });
   return empty(commitSha, `Kept ${input.products.join(', ')} separate`);
+}
+
+// ---------- timelines and captures ----------
+
+/**
+ * Mark one timeline entry as retracted. Reads data/updates/<product-id>.json at the head of main and
+ * changes only that entry; the entry stays in the file and is no longer shown.
+ */
+export async function retractUpdate(
+  client: RepoClient, context: Pick<WriteContext, 'taxonomy'> | null,
+  input: { productId: string; entryId: string; reason: string; date: string },
+): Promise<WriteResult> {
+  const reason = input.reason.trim();
+  if (reason === '') throw new ValidationError(['a reason is required']);
+  if (reason.length > REASON_MAX) throw new ValidationError([`the reason must be at most ${REASON_MAX} characters`]);
+  const path = paths.update(input.productId);
+  const prepared = await prepare(client, [path]);
+  const text = prepared.texts[path] ?? null;
+  if (text === null) throw new ValidationError([`"${input.productId}" has no timeline file in the repository`]);
+  let current: UpdatesFile;
+  try { current = JSON.parse(text) as UpdatesFile; } catch { throw new ValidationError([`the stored timeline of "${input.productId}" is not valid JSON; fix it in the repository first`]); }
+  if (current === null || typeof current !== 'object' || !Array.isArray(current.entries)) throw new ValidationError([`the stored timeline of "${input.productId}" has no entries`]);
+  let next: UpdatesFile;
+  try { next = retractEntry(current, input.entryId, reason, input.date); } catch (err) { throw new ValidationError([(err as Error).message]); }
+  // Only problems the retraction introduces block it; the stored file may already have others.
+  check(introduced(validateUpdatesFile(current, { taxonomy: context?.taxonomy ?? null }), validateUpdatesFile(next, { taxonomy: context?.taxonomy ?? null })));
+  const { commitSha } = await client.commitFiles({
+    message: `update: retract ${input.productId} ${input.entryId}`,
+    files: [{ path, content: serializeJson(next) }],
+    base: prepared.base,
+  });
+  return { ...empty(commitSha, `Retracted ${input.entryId} of ${input.productId}`), updates: [next] };
+}
+
+/** Read a capture at the head of main; it must still be one no product was recognised in. */
+async function prepareInboxCapture(client: RepoClient, captureId: string, path: string): Promise<{ prepared: Prepared; text: string; front: CaptureFrontMatter }> {
+  const prepared = await prepare(client, [path]);
+  const text = prepared.texts[path] ?? null;
+  if (text === null) throw new ConflictError('the capture is no longer in the repository. Reload the inbox.', [path]);
+  let front: CaptureFrontMatter;
+  try { front = parseFrontMatter<CaptureFrontMatter>(text).front; } catch (err) { throw new ValidationError([`${path}: ${(err as Error).message}; fix it in the repository first`]); }
+  if (front.id !== captureId) throw new ValidationError([`${path} holds the capture "${String(front.id)}", not "${captureId}"`]);
+  if (front.triage !== 'unmatched') throw new ConflictError(`the capture is no longer waiting in the inbox (it is now "${String(front.triage)}"). Reload the inbox.`);
+  return { prepared, text, front };
+}
+
+async function writeCapture(
+  client: RepoClient, context: WriteContext | null, captureId: string, path: string,
+  change: (front: CaptureFrontMatter) => CaptureFrontMatter, message: string, label: string,
+): Promise<WriteResult> {
+  const { prepared, text, front } = await prepareInboxCapture(client, captureId, path);
+  const next = change(front);
+  const captureContext = (ids: boolean) => ({ taxonomy: context?.taxonomy ?? null, ...(ids && context ? { productIds: context.productIds } : {}) });
+  // Only problems the change introduces block it; the product ids it sets must exist.
+  check(introduced(validateCaptureFrontMatter(front, captureContext(false)), validateCaptureFrontMatter(next, captureContext(true))));
+  const { commitSha } = await client.commitFiles({
+    message,
+    // Only the front matter is rewritten; the text after it is kept byte for byte.
+    files: [{ path, content: replaceFrontMatter(text, next) }],
+    base: prepared.base,
+  });
+  return { ...empty(commitSha, label), captures: [next] };
+}
+
+/**
+ * Assign products to a capture from the inbox: `products` becomes the chosen ids and the capture goes
+ * back to "pending", so the workstation reads it again on its next run.
+ */
+export async function assignCaptureProducts(
+  client: RepoClient, context: WriteContext, input: { captureId: string; path?: string; products: string[] },
+): Promise<WriteResult> {
+  const ids = [...new Set(input.products)];
+  if (ids.length === 0) throw new ValidationError(['choose at least one product']);
+  const unknown = ids.filter(id => !context.productIds.has(id));
+  if (unknown.length > 0) throw new ValidationError(unknown.map(id => `product "${id}" does not exist`));
+  return writeCapture(client, context, input.captureId, input.path ?? paths.capture(input.captureId),
+    front => assignCapture(front, ids), `capture: assign ${input.captureId}`, `Assigned capture ${input.captureId} to ${ids.join(', ')}`);
+}
+
+/** Set a capture from the inbox aside. The file and its text stay in the repository. */
+export async function dismissInboxCapture(client: RepoClient, input: { captureId: string; path?: string }): Promise<WriteResult> {
+  return writeCapture(client, null, input.captureId, input.path ?? paths.capture(input.captureId),
+    dismissCapture, `capture: dismiss ${input.captureId}`, `Dismissed capture ${input.captureId}`);
 }

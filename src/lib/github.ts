@@ -2,7 +2,7 @@
 // The token is sent only in the Authorization header, never in a URL, and is
 // never logged or put into an error message.
 
-import { config, writableOutsideData } from '../config.ts';
+import { config, isWritablePath } from '../config.ts';
 import { ConflictError, RepoError } from './client.ts';
 import type { BranchRef, CommitInput, FileAt, Head, MergeResult, RateLimit, RepoClient } from './client.ts';
 
@@ -134,8 +134,8 @@ export class GitHubClient implements RepoClient {
    */
   async commitFiles(input: CommitInput): Promise<{ commitSha: string }> {
     for (const file of input.files) {
-      if (!(file.path.startsWith('data/') || writableOutsideData.includes(file.path)) || file.path.includes('..')) {
-        throw new Error(`refusing to write outside data/ (and the merge plan files): ${file.path}`);
+      if (!isWritablePath(file.path)) {
+        throw new Error(`refusing to write outside data/ (and the merge plan files), or to a path under data/updates or data/captures that is not a timeline or capture file: ${file.path}`);
       }
     }
     let checkedAt = input.base.commitSha;

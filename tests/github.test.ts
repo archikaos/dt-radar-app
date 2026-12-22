@@ -184,6 +184,36 @@ describe('atomic commit', () => {
     await expect(attempt).rejects.toThrow(/outside data/);
     expect(calls).toHaveLength(0);
   });
+
+  it('refuses a path under data/updates or data/captures that is not a timeline or capture file', async () => {
+    const { fetchImpl, calls } = mockFetch(() => ({ json: {} }));
+    for (const bad of ['data/updates/../x', 'data/updates/sub/acme-sheets.json', 'data/captures/x.md', 'data/captures/2025/2026-04-20-acme-sheets-4-2-a1b2.md']) {
+      const attempt = client(fetchImpl).commitFiles({ message: 'm', files: [{ path: bad, content: 'x' }], base: { commitSha: 'h', shas: {} } });
+      await expect(attempt).rejects.toThrow(/refusing to write/);
+    }
+    expect(calls).toHaveLength(0);
+  });
+
+  it('commits a timeline file and a capture file', async () => {
+    const paths = ['data/updates/acme-sheets.json', 'data/captures/2026/2026-04-20-acme-sheets-4-2-a1b2.md'];
+    const { fetchImpl, calls } = mockFetch(call => {
+      const p = path(call);
+      if (call.method === 'GET' && p === '/git/ref/heads/main') return { json: { object: { sha: 'head1' } } };
+      if (call.method === 'GET' && p === '/git/commits/head1') return { json: { tree: { sha: 'tree1' } } };
+      if (call.method === 'POST' && p === '/git/trees') return { status: 201, json: { sha: 'tree2' } };
+      if (call.method === 'POST' && p === '/git/commits') return { status: 201, json: { sha: 'commit2' } };
+      if (call.method === 'PATCH' && p === '/git/refs/heads/main') return { json: { object: { sha: 'commit2' } } };
+      return undefined;
+    });
+    const result = await client(fetchImpl).commitFiles({
+      message: 'update: retract acme-sheets u-002',
+      files: paths.map(p => ({ path: p, content: 'x\n' })),
+      base: { commitSha: 'head1', shas: {} },
+    });
+    expect(result.commitSha).toBe('commit2');
+    const tree = calls.find(call => call.method === 'POST' && path(call) === '/git/trees')?.body as { tree: { path: string }[] };
+    expect(tree.tree.map(item => item.path)).toEqual(paths);
+  });
 });
 
 describe('errors', () => {

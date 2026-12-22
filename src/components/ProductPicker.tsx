@@ -9,10 +9,12 @@ export interface ProductPickerProps {
   value: PickedProduct[];
   onChange(next: PickedProduct[]): void;
   label?: string;
+  /** False hides the relevance choice, for lists where every product counts the same. */
+  relevance?: boolean;
 }
 
 /** Multi-select of products with a relevance per product. */
-export function ProductPicker({ products, value, onChange, label = 'Products' }: ProductPickerProps) {
+export function ProductPicker({ products, value, onChange, label = 'Products', relevance = true }: ProductPickerProps) {
   const id = useId();
   const [query, setQuery] = useState('');
   const chosen = new Set(value.map(v => v.id));
@@ -34,11 +36,13 @@ export function ProductPicker({ products, value, onChange, label = 'Products' }:
           {value.map(item => (
             <li key={item.id}>
               <span className="picked-name">{nameOf(item.id)}</span>
-              <select aria-label={`Relevance of ${nameOf(item.id)}`} value={item.relevance}
-                onChange={e => onChange(value.map(v => (v.id === item.id ? { ...v, relevance: e.target.value as PickedProduct['relevance'] } : v)))}>
-                <option value="primary">Primary</option>
-                <option value="mentioned">Mentioned</option>
-              </select>
+              {relevance && (
+                <select aria-label={`Relevance of ${nameOf(item.id)}`} value={item.relevance}
+                  onChange={e => onChange(value.map(v => (v.id === item.id ? { ...v, relevance: e.target.value as PickedProduct['relevance'] } : v)))}>
+                  <option value="primary">Primary</option>
+                  <option value="mentioned">Mentioned</option>
+                </select>
+              )}
               <button type="button" className="button small" aria-label={`Remove ${nameOf(item.id)}`} onClick={() => onChange(value.filter(v => v.id !== item.id))}>Remove</button>
             </li>
           ))}

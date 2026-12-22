@@ -323,6 +323,89 @@ export function validateEvalRequest(value: unknown): string[] {
   return c.errors;
 }
 
+// ---------- captures and timelines ----------
+
+const CAPTURE_ID = NOTE_ID;
+const ENTRY_ID = /^u-[0-9]{3,}$/;
+const SENDER_ORG = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/;
+const SLACK_TS = /^[0-9]+\.[0-9]+$/;
+/** Schema enums, used when the taxonomy in the index does not list them. */
+const CAPTURE_CHANNELS = ['slack', 'manual'];
+const CAPTURE_ORIGINS = ['newsletter', 'vendor-email', 'chat', 'scratch', 'other'];
+const CAPTURE_TRIAGE = ['pending', 'filed', 'no-updates', 'unmatched', 'failed', 'dismissed'];
+const UPDATE_TYPES = ['release', 'feature', 'pricing', 'licensing', 'compatibility', 'ownership', 'security', 'deprecation', 'roadmap', 'contact', 'other'];
+const UPDATE_STATES = ['vendor-claim', 'internal-note'];
+
+export interface CaptureContext {
+  taxonomy?: Taxonomy | null;
+  /** When given, every product must be one of these. */
+  productIds?: ReadonlySet<string>;
+}
+
+/** Front matter of data/captures/<yyyy>/<id>.md (capture.schema.json). */
+export function validateCaptureFrontMatter(value: unknown, context: CaptureContext = {}): string[] {
+  const c = new Checker();
+  if (!c.record('capture', value)) return c.errors;
+  c.keys('capture', value, ['id', 'date', 'received', 'channel', 'origin', 'subject', 'products', 'triage'], ['sender_org', 'slack_ts']);
+  if ('id' in value) {
+    if (typeof value.id !== 'string' || !CAPTURE_ID.test(value.id) || value.id.length > 120) c.fail('id', 'must be <yyyy-mm-dd>-<slug>-<4 characters>');
+    else if (typeof value.date === 'string' && !value.id.startsWith(`${value.date}-`)) c.fail('id', 'must start with the capture date');
+  }
+  if ('date' in value) c.date('date', value.date);
+  if ('received' in value) {
+    if (typeof value.received !== 'string' || !DATE_TIME.test(value.received) || Number.isNaN(Date.parse(value.received))) c.fail('received', 'must be a timestamp');
+  }
+  if ('channel' in value) c.oneOf('channel', value.channel, CAPTURE_CHANNELS, 'channel');
+  if ('origin' in value) c.oneOf('origin', value.origin, context.taxonomy ? orDefault(context.taxonomy, 'capture_origin', CAPTURE_ORIGINS) : CAPTURE_ORIGINS, 'origin');
+  if ('subject' in value && c.text('subject', value.subject) && value.subject.length > 200) c.fail('subject', 'must be at most 200 characters');
+  if ('sender_org' in value && (typeof value.sender_org !== 'string' || !SENDER_ORG.test(value.sender_org) || value.sender_org.length > 100)) c.fail('sender_org', 'must be a domain name');
+  if ('slack_ts' in value && (typeof value.slack_ts !== 'string' || !SLACK_TS.test(value.slack_ts))) c.fail('slack_ts', 'must be a message timestamp');
+  if ('products' in value) {
+    c.list('products', value.products, true, (item, at) => {
+      if (c.slug(at, item) && context.productIds && !context.productIds.has(item)) c.fail(at, `product "${item}" does not exist`);
+    });
+  }
+  if ('triage' in value) c.oneOf('triage', value.triage, CAPTURE_TRIAGE, 'state');
+  return c.errors;
+}
+
+/** data/updates/<product-id>.json (updates.schema.json). */
+export function validateUpdatesFile(value: unknown, context: { taxonomy?: Taxonomy | null } = {}): string[] {
+  const c = new Checker();
+  if (!c.record('updates', value)) return c.errors;
+  c.keys('updates', value, ['id', 'entries']);
+  if ('id' in value) c.slug('id', value.id);
+  const types = context.taxonomy ? orDefault(context.taxonomy, 'update_type', UPDATE_TYPES) : UPDATE_TYPES;
+  const seen = new Set<string>();
+  if ('entries' in value) {
+    c.list('entries', value.entries, false, (entry, at) => {
+      if (!c.record(at, entry)) return;
+      c.keys(at, entry, ['id', 'date', 'recorded', 'type', 'statement', 'quote', 'capture', 'state'], ['version', 'promised', 'retracted']);
+      if ('id' in entry) {
+        if (typeof entry.id !== 'string' || !ENTRY_ID.test(entry.id)) c.fail(`${at}.id`, 'must be u-<number>');
+        else if (seen.has(entry.id)) c.fail(`${at}.id`, `duplicate entry id "${entry.id}"`);
+        else seen.add(entry.id);
+      }
+      if ('date' in entry) c.date(`${at}.date`, entry.date);
+      if ('recorded' in entry) c.date(`${at}.recorded`, entry.recorded);
+      if ('type' in entry) c.oneOf(`${at}.type`, entry.type, types, 'update type');
+      if ('statement' in entry && c.text(`${at}.statement`, entry.statement) && entry.statement.length > 300) c.fail(`${at}.statement`, 'must be at most 300 characters');
+      if ('quote' in entry && c.text(`${at}.quote`, entry.quote) && (entry.quote.length < 8 || entry.quote.length > 300)) c.fail(`${at}.quote`, 'must be 8 to 300 characters');
+      if ('capture' in entry && (typeof entry.capture !== 'string' || !CAPTURE_ID.test(entry.capture) || entry.capture.length > 120)) c.fail(`${at}.capture`, 'must be a capture id');
+      if ('version' in entry && c.text(`${at}.version`, entry.version) && entry.version.length > 40) c.fail(`${at}.version`, 'must be at most 40 characters');
+      if ('promised' in entry && entry.promised !== true) c.fail(`${at}.promised`, 'must be true when present');
+      if ('state' in entry) c.oneOf(`${at}.state`, entry.state, UPDATE_STATES, 'state');
+      if ('retracted' in entry && c.record(`${at}.retracted`, entry.retracted)) {
+        const retracted = entry.retracted;
+        c.keys(`${at}.retracted`, retracted, ['on', 'reason']);
+        if ('on' in retracted) c.date(`${at}.retracted.on`, retracted.on);
+        if ('reason' in retracted && c.text(`${at}.retracted.reason`, retracted.reason) && retracted.reason.length > 200) c.fail(`${at}.retracted.reason`, 'must be at most 200 characters');
+      }
+    });
+  }
+  return c.errors;
+}
+
 // ---------- comparison sets ----------
 
 const ROW_ID = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;

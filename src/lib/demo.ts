@@ -2,7 +2,7 @@
 // network request and keeps every change in this tab only.
 
 import {
-  demoDossiers, demoIndex, demoMergePlan, demoNoteBodies, demoNotes, demoMigrationMap, demoPendingBranch, demoPendingDossier, demoProductRecord, demoProducts, demoVendors,
+  demoCaptureBodies, demoCaptures, demoDossiers, demoIndex, demoMergePlan, demoNoteBodies, demoNotes, demoMigrationMap, demoPendingBranch, demoPendingDossier, demoProductRecord, demoProducts, demoUpdates, demoVendors,
 } from '../../fixtures/demo.ts';
 import { config, paths } from '../config.ts';
 import { ConflictError, RepoError } from './client.ts';
@@ -28,6 +28,11 @@ export class DemoClient implements RepoClient {
       const { path, excerpt: _excerpt, ...front } = note;
       main.set(path, serializeFrontMatter(front, demoNoteBodies[note.id] ?? ''));
     }
+    for (const capture of demoCaptures) {
+      const { path, excerpt: _excerpt, ...front } = capture;
+      main.set(path, serializeFrontMatter(front, demoCaptureBodies[capture.id] ?? ''));
+    }
+    for (const file of demoUpdates) main.set(paths.update(file.id), serializeJson(file));
     for (const [id, dossier] of Object.entries(demoDossiers)) main.set(paths.dossier(id), serializeJson(dossier));
     for (const comparison of demoIndex.comparisons) main.set(paths.comparison(comparison.id), serializeJson(comparison));
     main.set(paths.mergePlan, serializeJson(demoMergePlan));

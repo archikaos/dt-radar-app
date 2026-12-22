@@ -9,6 +9,7 @@ import { Connect } from './screens/Connect.tsx';
 import { Duplicates } from './screens/Duplicates.tsx';
 import { EditComparison } from './screens/EditComparison.tsx';
 import { EditProduct } from './screens/EditProduct.tsx';
+import { Inbox } from './screens/Inbox.tsx';
 import { MergeProduct } from './screens/MergeProduct.tsx';
 import { NewProduct } from './screens/NewProduct.tsx';
 import { NotFound } from './screens/NotFound.tsx';
@@ -44,6 +45,7 @@ export function App() {
           <Route path="/new" element={<NewProduct />} />
           <Route path="/review" element={<ReviewQueue />} />
           <Route path="/review/branch" element={<ReviewBranch />} />
+          <Route path="/inbox" element={<Inbox />} />
           <Route path="/board" element={<Board />} />
           <Route path="/settings" element={<Settings />} />
           <Route path="/duplicates" element={<Duplicates />} />

@@ -1,7 +1,7 @@
 // Synthetic data for the demo mode and the tests. Every name, product, vendor,
 // subtype, price and quote in this file is invented.
 
-import type { Comparison, Dossier, EvalForm, IndexNote, IndexProduct, Product, RadarIndex, Taxonomy, Vendor } from '../src/lib/types.ts';
+import type { Comparison, Dossier, EvalForm, IndexCapture, IndexNote, IndexProduct, Product, RadarIndex, Taxonomy, UpdatesFile, Vendor } from '../src/lib/types.ts';
 
 export const demoTaxonomy: Taxonomy = {
   version: 1,
@@ -49,6 +49,8 @@ export const demoTaxonomy: Taxonomy = {
     adoption_scope: ['project', 'studio', 'discipline', 'firm'],
     requirement: ['current', 'requested', 'elevated'],
     promise_basis: ['contract', 'roadmap', 'beta'],
+    update_type: ['release', 'feature', 'pricing', 'licensing', 'compatibility', 'ownership', 'security', 'deprecation', 'roadmap', 'contact', 'other'],
+    capture_origin: ['newsletter', 'vendor-email', 'chat', 'scratch', 'other'],
   },
   scoring: {
     rubric: [
@@ -145,8 +147,67 @@ function product(partial: Partial<IndexProduct> & Pick<IndexProduct, 'id' | 'nam
     evaluated_via: [],
     dossier: null,
     eval: 'none',
+    updates: [],
+    capture_ids: [],
     ...partial,
   };
+}
+
+/**
+ * Captures: text as it was received. The first one was filed and produced the timeline of Acme Sheets;
+ * the second names no product the list knows, so it waits in the inbox.
+ */
+export const demoCaptures: IndexCapture[] = [
+  {
+    id: '2026-04-28-offline-mode-rumour-e5f6', date: '2026-04-28', received: '2026-04-28T09:12:00Z', channel: 'slack', origin: 'chat',
+    subject: 'Offline mode for the grid tool?', slack_ts: '1777367520.000200', products: [], triage: 'unmatched',
+    path: 'data/captures/2026/2026-04-28-offline-mode-rumour-e5f6.md',
+    excerpt: 'Offline mode for the grid tool? Someone at the user group said the grid tool gets an offline mode this autumn. No version or date was given. Synthetic text.',
+  },
+  {
+    id: '2026-04-20-acme-sheets-4-2-a1b2', date: '2026-04-20', received: '2026-04-20T15:04:05Z', channel: 'slack', origin: 'newsletter',
+    subject: 'Acme Sheets 4.2 is out', sender_org: 'acme.example', slack_ts: '1776697445.000100', products: ['acme-sheets'], triage: 'filed',
+    path: 'data/captures/2026/2026-04-20-acme-sheets-4-2-a1b2.md',
+    excerpt: 'Acme Sheets 4.2 is out Acme Sheets 4.2 was released on 19 April 2026. It adds export of sheet lists to .xlsx files. From 1 July 2026 the price of a seat rises from $120 to $135 per year. Coming later in 2026: a batch renumbering command is planned for version 5. Synthetic text.',
+  },
+];
+
+export const demoCaptureBodies: Record<string, string> = {
+  '2026-04-28-offline-mode-rumour-e5f6': 'Offline mode for the grid tool?\n\nSomeone at the user group said the grid tool gets an offline mode this autumn. No version or date was given. Synthetic text.\n',
+  '2026-04-20-acme-sheets-4-2-a1b2': 'Acme Sheets 4.2 is out\n\nAcme Sheets 4.2 was released on 19 April 2026. It adds export of sheet lists to .xlsx files.\n\nFrom 1 July 2026 the price of a seat rises from $120 to $135 per year.\n\nComing later in 2026: a batch renumbering command is planned for version 5. Synthetic text.\n',
+};
+
+/** Timeline files as stored on main (data/updates/<product-id>.json), in the order they were recorded. */
+export const demoUpdates: UpdatesFile[] = [
+  {
+    id: 'acme-sheets',
+    entries: [
+      {
+        id: 'u-001', date: '2026-04-19', recorded: '2026-04-20', type: 'release',
+        statement: 'Version 4.2 was released and adds export of sheet lists to .xlsx files.',
+        quote: 'Acme Sheets 4.2 was released on 19 April 2026. It adds export of sheet lists to .xlsx files.',
+        capture: '2026-04-20-acme-sheets-4-2-a1b2', version: '4.2', state: 'vendor-claim',
+      },
+      {
+        id: 'u-002', date: '2026-07-01', recorded: '2026-04-20', type: 'pricing',
+        statement: 'The price of a seat rises from $120 to $135 per year on 1 July 2026.',
+        quote: 'From 1 July 2026 the price of a seat rises from $120 to $135 per year.',
+        capture: '2026-04-20-acme-sheets-4-2-a1b2', state: 'vendor-claim',
+      },
+      {
+        id: 'u-003', date: '2026-04-20', recorded: '2026-04-20', type: 'roadmap',
+        statement: 'A batch renumbering command is planned for version 5.',
+        quote: 'a batch renumbering command is planned for version 5',
+        capture: '2026-04-20-acme-sheets-4-2-a1b2', version: '5', promised: true, state: 'vendor-claim',
+      },
+    ],
+  },
+];
+
+/** The entries of a product's timeline the way the index lists them: newest first. */
+function indexUpdates(productId: string): IndexProduct['updates'] {
+  const entries = demoUpdates.find(file => file.id === productId)?.entries ?? [];
+  return [...entries].sort((a, b) => b.date.localeCompare(a.date) || b.id.localeCompare(a.id));
 }
 
 export const demoProducts: IndexProduct[] = [
@@ -166,6 +227,7 @@ export const demoProducts: IndexProduct[] = [
     relations: [{ type: 'similar_to', product: 'globex-grid' }],
     relations_in: [{ type: 'extends', product: 'acme-sheets-connector', note: 'Needs version 5' }],
     note_ids: ['2026-03-02-acme-sheets-demo-a1b2'], comparison_ids: ['sheet-editors', 'sheet-editor-scorecard'],
+    updates: indexUpdates('acme-sheets'), capture_ids: ['2026-04-20-acme-sheets-4-2-a1b2'],
     dossier: {
       dossier_version: 2, generated_at: '2026-03-01T13:00:00Z',
       summary: 'Acme Sheets edits tabular sheets in a desktop and a web client. Synthetic record.',
@@ -428,6 +490,7 @@ export const demoIndex: RadarIndex = {
   vendors: demoVendors,
   products: demoProducts,
   notes: demoNotes,
+  captures: demoCaptures,
   comparisons: [
     {
       id: 'sheet-editors', title: 'Sheet editors', subtype: 'sheet-editor', status: 'active',
@@ -464,7 +527,7 @@ export const demoIndex: RadarIndex = {
 export function demoProductRecord(id: string): Product {
   const found = demoProducts.find(p => p.id === id);
   if (!found) throw new Error(`no demo product ${id}`);
-  const { type: _t, vendor_name: _v, relations_in: _r, note_ids: _n, comparison_ids: _c, evaluated_via: _ev, dossier: _d, eval: _e, ...record } = found;
+  const { type: _t, vendor_name: _v, relations_in: _r, note_ids: _n, comparison_ids: _c, evaluated_via: _ev, dossier: _d, eval: _e, updates: _u, capture_ids: _k, ...record } = found;
   return record;
 }
 

@@ -86,6 +86,10 @@ export interface IndexProduct extends Product {
   evaluated_via: string[];
   dossier: DossierSummary | null;
   eval: EvalState;
+  /** The product's timeline (data/updates/<id>.json), newest first, retracted entries included. Empty in an older index. */
+  updates: UpdateEntry[];
+  /** Captures filed under the product, newest first. Empty in an older index. */
+  capture_ids: string[];
 }
 
 export interface NoteFrontMatter {
@@ -103,6 +107,46 @@ export interface NoteFrontMatter {
   created_by: string;
 }
 export interface IndexNote extends NoteFrontMatter { path: string; excerpt: string }
+
+/** Front matter of data/captures/<yyyy>/<id>.md: one piece of information as it was received. */
+export interface CaptureFrontMatter {
+  id: string;
+  date: string;
+  received: string;
+  /** How it arrived: slack | manual. */
+  channel: string;
+  /** newsletter | vendor-email | chat | scratch | other (taxonomy enums.capture_origin). */
+  origin: string;
+  subject: string;
+  sender_org?: string;
+  slack_ts?: string;
+  products: string[];
+  /** pending | filed | no-updates | unmatched | failed | dismissed. */
+  triage: string;
+}
+export interface IndexCapture extends CaptureFrontMatter { path: string; excerpt: string }
+
+/** One dated statement on a product's timeline, extracted from a capture. */
+export interface UpdateEntry {
+  id: string;
+  date: string;
+  recorded: string;
+  /** release | feature | pricing | ... (taxonomy enums.update_type). */
+  type: string;
+  statement: string;
+  /** Verbatim passage of the capture text. */
+  quote: string;
+  /** Id of the capture the entry was extracted from. */
+  capture: string;
+  version?: string;
+  /** Announced for the future; not a feature of the product yet. */
+  promised?: true;
+  /** vendor-claim | internal-note. */
+  state: string;
+  retracted?: { on: string; reason: string };
+}
+/** data/updates/<product-id>.json */
+export interface UpdatesFile { id: string; entries: UpdateEntry[] }
 
 export interface PromisedScore {
   score: number;
@@ -261,4 +305,6 @@ export interface RadarIndex {
   notes: IndexNote[];
   comparisons: Comparison[];
   eval_requests: IndexEvalRequest[];
+  /** Every capture, newest first. Empty in an older index. */
+  captures: IndexCapture[];
 }

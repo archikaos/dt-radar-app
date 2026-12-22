@@ -2,7 +2,9 @@
 // the records the app just wrote are laid over the loaded index in memory.
 
 import type { WriteResult } from './records.ts';
-import type { Comparison, IndexEvalRequest, IndexNote, IndexProduct, RadarIndex, Relation } from './types.ts';
+import { paths } from '../config.ts';
+import { newestFirst } from './timeline.ts';
+import type { Comparison, IndexCapture, IndexEvalRequest, IndexNote, IndexProduct, RadarIndex, Relation } from './types.ts';
 
 export type PendingWrite = WriteResult & { at: string };
 
@@ -14,6 +16,8 @@ export function applyOverlay(index: RadarIndex, pending: PendingWrite[]): RadarI
   const notes = new Map<string, IndexNote>(index.notes.map(n => [n.id, n]));
   const requests = new Map<string, IndexEvalRequest>(index.eval_requests.map(r => [r.id, r]));
   const comparisons = new Map<string, Comparison>(index.comparisons.map(c => [c.id, c]));
+  const captures = new Map<string, IndexCapture>(index.captures.map(c => [c.id, c]));
+  let capturesChanged = false;
   const typeOfSubtype = new Map<string, string>();
   for (const type of index.taxonomy?.types ?? []) for (const subtype of type.subtypes) typeOfSubtype.set(subtype.id, type.id);
 
@@ -22,7 +26,7 @@ export function applyOverlay(index: RadarIndex, pending: PendingWrite[]): RadarI
     for (const product of write.products) {
       const previous = products.get(product.id);
       products.set(product.id, {
-        relations_in: [], note_ids: [], comparison_ids: [], evaluated_via: [], dossier: null, eval: 'none',
+        relations_in: [], note_ids: [], comparison_ids: [], evaluated_via: [], dossier: null, eval: 'none', updates: [], capture_ids: [],
         ...previous,
         ...product,
         type: typeOfSubtype.get(product.primary_subtype) ?? null,
@@ -42,6 +46,17 @@ export function applyOverlay(index: RadarIndex, pending: PendingWrite[]): RadarI
     }
     for (const id of write.removedProducts ?? []) products.delete(id);
     for (const id of write.removedComparisons ?? []) comparisons.delete(id);
+    // A retraction: the product shows the timeline file as it was written.
+    for (const file of write.updates ?? []) {
+      const product = products.get(file.id);
+      if (product) products.set(file.id, { ...product, updates: newestFirst(file.entries) });
+    }
+    // An assigned or dismissed capture: new front matter, the same text.
+    for (const front of write.captures ?? []) {
+      const previous = captures.get(front.id);
+      captures.set(front.id, { ...front, path: previous?.path ?? paths.capture(front.id), excerpt: previous?.excerpt ?? '' });
+      capturesChanged = true;
+    }
     for (const request of write.evalRequests) {
       if (!requests.has(request.id)) requests.set(request.id, { ...request, path: `data/eval-requests/${request.id}.json`, state: 'queued' });
     }
@@ -74,6 +89,11 @@ export function applyOverlay(index: RadarIndex, pending: PendingWrite[]): RadarI
       comparisonIds.set(id, list);
     }
   }
+  const sortedCaptures = [...captures.values()].sort((a, b) => b.received.localeCompare(a.received) || b.id.localeCompare(a.id));
+  const captureIds = new Map<string, string[]>();
+  for (const capture of sortedCaptures) {
+    for (const id of capture.products) captureIds.set(id, [...(captureIds.get(id) ?? []), capture.id]);
+  }
   const queued = new Set([...requests.values()].filter(r => r.state === 'queued').map(r => r.product));
 
   const merged = [...products.values()].map(product => ({
@@ -82,6 +102,7 @@ export function applyOverlay(index: RadarIndex, pending: PendingWrite[]): RadarI
     relations_in: relationsIn.get(product.id) ?? [],
     note_ids: noteIds.get(product.id) ?? [],
     comparison_ids: comparisonIds.get(product.id) ?? [],
+    capture_ids: capturesChanged ? captureIds.get(product.id) ?? [] : product.capture_ids,
     eval: queued.has(product.id) ? 'queued' as const : product.dossier ? 'done' as const : 'none' as const,
   }));
 
@@ -91,6 +112,7 @@ export function applyOverlay(index: RadarIndex, pending: PendingWrite[]): RadarI
     products: merged,
     notes: sortedNotes,
     comparisons: [...comparisons.values()],
+    captures: capturesChanged ? sortedCaptures : index.captures,
     eval_requests: [...requests.values()].sort((a, b) => a.requested_at.localeCompare(b.requested_at) || a.id.localeCompare(b.id)),
   };
 }

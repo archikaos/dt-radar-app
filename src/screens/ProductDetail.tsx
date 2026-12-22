@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { Dossier } from '../components/Dossier.tsx';
+import { Timeline } from '../components/Timeline.tsx';
 import { Chip, Empty, ErrorNote, ExternalLink, Markdown, PageHeader, ProductLink, Skeleton, StatusBadge } from '../components/ui.tsx';
 import { config } from '../config.ts';
 import { describeError } from '../lib/client.ts';
@@ -8,11 +9,12 @@ import { subtypeIndex } from '../lib/filters.ts';
 import { formatCost, humanize, statusDef } from '../lib/format.ts';
 import { parseFrontMatter } from '../lib/frontmatter.ts';
 import { pendingNoteBody } from '../lib/overlay.ts';
+import { timelineOf } from '../lib/timeline.ts';
 import type { IndexNote, IndexProduct, RadarIndex } from '../lib/types.ts';
 import { useApp, useAsync } from '../state/store.tsx';
 import { NotFound } from './NotFound.tsx';
 
-const TABS = ['dossier', 'notes', 'related', 'history', 'raw'] as const;
+const TABS = ['dossier', 'timeline', 'notes', 'related', 'history', 'raw'] as const;
 type Tab = typeof TABS[number];
 
 export function NoteItem({ note, productId, index }: { note: IndexNote; productId?: string; index: RadarIndex }) {
@@ -166,7 +168,7 @@ export function ProductDetail() {
   const base = `/products/${encodeURIComponent(product.id)}`;
   const sets = index.comparisons.filter(c => c.products.includes(product.id));
   const tabLabels: Record<Tab, string> = {
-    dossier: 'Dossier', notes: `Notes (${notes.length})`, related: 'Related', history: `History (${product.status_history.length})`, raw: 'Raw',
+    dossier: 'Dossier', timeline: `Timeline (${timelineOf(product).length})`, notes: `Notes (${notes.length})`, related: 'Related', history: `History (${product.status_history.length})`, raw: 'Raw',
   };
 
   return (
@@ -225,6 +227,7 @@ export function ProductDetail() {
       </div>
       <div role="tabpanel" id="tabpanel" aria-labelledby={`tab-${tab}`} className="tabpanel">
         {tab === 'dossier' && <DossierTab product={product} index={index} />}
+        {tab === 'timeline' && <Timeline product={product} index={index} />}
         {tab === 'notes' && (notes.length === 0
           ? <Empty>No notes are linked to this product.</Empty>
           : <ul className="note-list">{notes.map(note => <NoteItem key={note.id} note={note} productId={product.id} index={index} />)}</ul>)}
