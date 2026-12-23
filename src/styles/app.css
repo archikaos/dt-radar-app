@@ -311,6 +311,10 @@ dl.meta dd { margin: 0; }
 .timeline-entry { padding: 10px 12px; }
 .timeline-head, .capture-meta { display: inline-flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; }
 .timeline-statement { margin: 6px 0; font-weight: 600; }
+.callout.impact { margin: 6px 0; }
+.callout.impact ul { margin: 4px 0 0; padding-left: 18px; }
+.callout.impact li { margin: 2px 0; }
+.impact-none { margin: 4px 0; font-size: 0.9em; }
 .timeline-entry details > summary, .capture-item details > summary { cursor: pointer; padding: 4px 0; min-height: 0; display: list-item; color: var(--muted); }
 .timeline-entry .note-body { padding: 0 0 4px; }
 .timeline-actions { margin-top: 6px; }

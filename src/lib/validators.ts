@@ -327,6 +327,8 @@ export function validateEvalRequest(value: unknown): string[] {
 
 const CAPTURE_ID = NOTE_ID;
 const ENTRY_ID = /^u-[0-9]{3,}$/;
+const IMPACT_TARGET = /^([a-z]+\.[a-z0-9_]+|comparison:[a-z0-9]+(-[a-z0-9]+)*\/[A-Za-z0-9_-]+)$/;
+const IMPACT_EFFECTS = ['changes', 'contradicts', 'fills'];
 const SENDER_ORG = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/;
 const SLACK_TS = /^[0-9]+\.[0-9]+$/;
 /** Schema enums, used when the taxonomy in the index does not list them. */
@@ -380,7 +382,7 @@ export function validateUpdatesFile(value: unknown, context: { taxonomy?: Taxono
   if ('entries' in value) {
     c.list('entries', value.entries, false, (entry, at) => {
       if (!c.record(at, entry)) return;
-      c.keys(at, entry, ['id', 'date', 'recorded', 'type', 'statement', 'quote', 'capture', 'state'], ['version', 'promised', 'retracted']);
+      c.keys(at, entry, ['id', 'date', 'recorded', 'type', 'statement', 'quote', 'capture', 'state'], ['version', 'promised', 'retracted', 'impact']);
       if ('id' in entry) {
         if (typeof entry.id !== 'string' || !ENTRY_ID.test(entry.id)) c.fail(`${at}.id`, 'must be u-<number>');
         else if (seen.has(entry.id)) c.fail(`${at}.id`, `duplicate entry id "${entry.id}"`);
@@ -400,6 +402,23 @@ export function validateUpdatesFile(value: unknown, context: { taxonomy?: Taxono
         c.keys(`${at}.retracted`, retracted, ['on', 'reason']);
         if ('on' in retracted) c.date(`${at}.retracted.on`, retracted.on);
         if ('reason' in retracted && c.text(`${at}.retracted.reason`, retracted.reason) && retracted.reason.length > 200) c.fail(`${at}.retracted.reason`, 'must be at most 200 characters');
+      }
+      if ('impact' in entry && c.record(`${at}.impact`, entry.impact)) {
+        const impact = entry.impact;
+        c.keys(`${at}.impact`, impact, ['checked', 'targets'], ['dossier_version']);
+        if ('checked' in impact) c.date(`${at}.impact.checked`, impact.checked);
+        if ('dossier_version' in impact && (typeof impact.dossier_version !== 'number' || !Number.isInteger(impact.dossier_version) || impact.dossier_version < 1)) c.fail(`${at}.impact.dossier_version`, 'must be a positive whole number');
+        if ('targets' in impact) {
+          c.list(`${at}.impact.targets`, impact.targets, false, (target, tat) => {
+            if (!c.record(tat, target)) return;
+            c.keys(tat, target, ['target', 'label', 'effect', 'was'], ['note']);
+            if ('target' in target && (typeof target.target !== 'string' || !IMPACT_TARGET.test(target.target) || target.target.length > 200)) c.fail(`${tat}.target`, 'must be a field id or comparison:<id>/<row>');
+            if ('label' in target && c.text(`${tat}.label`, target.label) && target.label.length > 160) c.fail(`${tat}.label`, 'must be at most 160 characters');
+            if ('effect' in target) c.oneOf(`${tat}.effect`, target.effect, IMPACT_EFFECTS, 'effect');
+            if ('was' in target && (typeof target.was !== 'string' || target.was.length > 200)) c.fail(`${tat}.was`, 'must be text of at most 200 characters');
+            if ('note' in target && c.text(`${tat}.note`, target.note) && target.note.length > 200) c.fail(`${tat}.note`, 'must be at most 200 characters');
+          });
+        }
       }
     });
   }

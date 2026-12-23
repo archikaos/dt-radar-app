@@ -193,6 +193,10 @@ export const demoUpdates: UpdatesFile[] = [
         statement: 'The price of a seat rises from $120 to $135 per year on 1 July 2026.',
         quote: 'From 1 July 2026 the price of a seat rises from $120 to $135 per year.',
         capture: '2026-04-20-acme-sheets-4-2-a1b2', state: 'vendor-claim',
+        impact: {
+          checked: '2026-04-20', dossier_version: 1,
+          targets: [{ target: 'price.list_price', label: 'List prices by tier', effect: 'changes', was: 'Seat 120 USD seat year', note: 'The seat price rises from USD 120 to USD 135 per year on 2026-07-01.' }],
+        },
       },
       {
         id: 'u-003', date: '2026-04-20', recorded: '2026-04-20', type: 'roadmap',

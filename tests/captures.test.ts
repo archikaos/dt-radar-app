@@ -91,6 +91,11 @@ describe('timeline', () => {
     expect(problems).toContain('entries[0].retracted.on');
     expect(problems).toContain('entries[0].retracted.reason');
     expect(problems).toContain('duplicate entry id "u-002"');
+    const impact = validateUpdatesFile({ ...file, entries: [{ ...file.entries[0], impact: { checked: '2026-04-20', dossier_version: 0, targets: [{ target: 'Price list', label: 'x', effect: 'improves', was: 'y', extra: 1 }] } }] }).join('\n');
+    expect(impact).toContain('impact.dossier_version');
+    expect(impact).toContain('targets[0].target');
+    expect(impact).toContain('targets[0].effect');
+    expect(impact).toContain('unknown property "extra"');
     const { path: _path, excerpt: _excerpt, ...front } = demoIndex.captures[0] as (typeof demoIndex.captures)[number];
     const capture = validateCaptureFrontMatter({ ...front, triage: 'lost', products: ['ghost'], sender_org: 'Pat Example', extra: 1 }, { productIds: context.productIds }).join('\n');
     expect(capture).toContain('triage');

@@ -144,6 +144,24 @@ export interface UpdateEntry {
   /** vendor-claim | internal-note. */
   state: string;
   retracted?: { on: string; reason: string };
+  /** What the entry may change in the evaluation, checked when it was filed. */
+  impact?: UpdateImpact;
+}
+/** One value of the dossier or of a scorecard that a timeline entry may change. */
+export interface UpdateImpactTarget {
+  /** A dossier field id, or comparison:<comparison id>/<row key>. */
+  target: string;
+  label: string;
+  /** changes | contradicts | fills */
+  effect: string;
+  /** The value when the entry was filed. */
+  was: string;
+  note?: string;
+}
+export interface UpdateImpact {
+  checked: string;
+  dossier_version?: number;
+  targets: UpdateImpactTarget[];
 }
 /** data/updates/<product-id>.json */
 export interface UpdatesFile { id: string; entries: UpdateEntry[] }

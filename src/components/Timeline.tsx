@@ -52,6 +52,30 @@ export function CaptureMeta({ capture }: { capture: IndexCapture }) {
   );
 }
 
+const EFFECT_LABEL: Record<string, string> = { changes: 'Changes', contradicts: 'Contradicts', fills: 'Adds a value' };
+
+/** What the entry may change in the evaluation, as checked when it was filed. Nothing was edited. */
+export function ImpactList({ impact }: { impact: NonNullable<UpdateEntry['impact']> }) {
+  if (impact.targets.length === 0) {
+    return <p className="muted impact-none">Checked against the evaluation on {impact.checked}: no change found.</p>;
+  }
+  return (
+    <div className="callout impact">
+      <p><strong>May change the evaluation</strong> <span className="muted">(checked {impact.checked}{impact.dossier_version ? `, dossier version ${impact.dossier_version}` : ''})</span></p>
+      <ul>
+        {impact.targets.map(t => (
+          <li key={t.target}>
+            <Chip tone={t.effect === 'contradicts' ? 'bad' : 'warn'}>{EFFECT_LABEL[t.effect] ?? humanize(t.effect)}</Chip>{' '}
+            <strong>{t.target.startsWith('comparison:') ? `Scorecard: ${t.label}` : t.label}</strong>
+            {t.note && <> {t.note}</>}
+            <span className="muted"> Recorded value: {t.was}</span>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
 function TimelineEntry({ entry, product, capture }: { entry: UpdateEntry; product: IndexProduct; capture: IndexCapture | undefined }) {
   const app = useApp();
   const { body, open, retry } = useCaptureText(capture?.path ?? paths.capture(entry.capture));
@@ -85,6 +109,7 @@ function TimelineEntry({ entry, product, capture }: { entry: UpdateEntry; produc
         {entry.version && <span className="muted">Version {entry.version}</span>}
       </div>
       <p className="timeline-statement">{entry.statement}</p>
+      {entry.impact && <ImpactList impact={entry.impact} />}
       <details onToggle={event => { if ((event.currentTarget as HTMLDetailsElement).open) open(); }}>
         <summary>Quote and original text</summary>
         <div className="note-body">
