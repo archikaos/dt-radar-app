@@ -5,7 +5,7 @@
 
 import { rubricOf } from './scorecard.ts';
 import { SLUG_PATTERN } from './slug.ts';
-import type { RunLogEntry, Taxonomy } from './types.ts';
+import type { OpenQuestion, RunLogEntry, Taxonomy } from './types.ts';
 
 const DATE = /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/;
 const CREATED = /^[0-9]{4}-[0-9]{2}-[0-9]{2}(T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]+)?(Z|[+-][0-9]{2}:[0-9]{2}))?$/;
@@ -305,7 +305,15 @@ export function validateNoteFrontMatter(value: unknown, context: NoteContext): s
 export function validateEvalRequest(value: unknown): string[] {
   const c = new Checker();
   if (!c.record('request', value)) return c.errors;
-  c.keys('request', value, ['id', 'product', 'name', 'requested_at', 'requested_by'], ['url', 'trigger_note']);
+  c.keys('request', value, ['id', 'product', 'name', 'requested_at', 'requested_by'], ['url', 'trigger_note', 'answers', 'not_duplicate_of']);
+  if ('answers' in value && (typeof value.answers !== 'string' || !EVAL_REQUEST_ID.test(value.answers))) c.fail('answers', 'must be a request id');
+  if ('not_duplicate_of' in value) {
+    if (c.list('not_duplicate_of', value.not_duplicate_of, true, (item, at) => { c.slug(at, item); })) {
+      const ids = value.not_duplicate_of as unknown[];
+      if (ids.length === 0 || ids.length > 8) c.fail('not_duplicate_of', 'must list 1 to 8 products');
+      if (typeof value.product === 'string' && ids.includes(value.product)) c.fail('not_duplicate_of', 'must not list the product itself');
+    }
+  }
   if ('id' in value) {
     if (typeof value.id !== 'string' || !EVAL_REQUEST_ID.test(value.id)) c.fail('id', 'must be <product id>-<yyyymmddThhmmssZ>');
     else if (typeof value.product === 'string' && value.id.slice(0, -17) !== value.product) c.fail('id', 'must start with the product id');
@@ -400,6 +408,19 @@ export function isRunLogEntry(value: unknown): value is RunLogEntry {
     && isRecord(calls) && count(calls.total) && count(calls.failed) && isRecord(calls.by_step)
     && isRecord(cost) && (cost.billing === 'local' || cost.billing === 'subscription' || cost.billing === 'api')
     && isRecord(value.privacy_refusals);
+}
+
+const QUESTION_KINDS = ['duplicate', 'no-page', 'ambiguous', 'other'];
+
+/** An entry of the index's open_questions, as far as the Review queue relies on it. */
+export function isOpenQuestion(value: unknown): value is OpenQuestion {
+  return isRecord(value) && typeof value.product === 'string' && SLUG_PATTERN.test(value.product)
+    && typeof value.request_id === 'string' && EVAL_REQUEST_ID.test(value.request_id)
+    && typeof value.attempt_id === 'string' && typeof value.asked === 'string'
+    && typeof value.lane === 'string' && RUN_LANES.includes(value.lane)
+    && typeof value.engine === 'string' && RUN_ENGINES.includes(value.engine)
+    && typeof value.kind === 'string' && QUESTION_KINDS.includes(value.kind)
+    && typeof value.text === 'string' && value.text !== '' && Array.isArray(value.candidates);
 }
 
 /** data/updates/<product-id>.json (updates.schema.json). */

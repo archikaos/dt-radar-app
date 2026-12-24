@@ -117,9 +117,30 @@ export interface RunAttempt {
   /** produced | accepted | awaiting-review | gate-failed | handed-over | high-flag-review | needs-human | no-evidence | failed | limit-paused | interrupted | superseded */
   outcome: string;
   reason?: string;
+  /** For needs-human after a question: its kind and what it is about. */
+  question?: RunQuestion;
   branch?: string | null;
   dossier_version?: number | null;
   reconstructed?: boolean;
+}
+
+/** duplicate | no-page | ambiguous | other */
+export type QuestionKind = 'duplicate' | 'no-page' | 'ambiguous' | 'other';
+export interface QuestionCandidate { id?: string; name?: string; url?: string }
+export interface RunQuestion { kind: QuestionKind; text: string; candidates?: QuestionCandidate[] }
+
+/** A run that stopped with a question and waits for an answer (index open_questions). */
+export interface OpenQuestion {
+  product: string;
+  request_id: string;
+  attempt_id: string;
+  asked: string;
+  lane: RunLane;
+  engine: RunEngine;
+  model: string;
+  kind: QuestionKind;
+  text: string;
+  candidates: QuestionCandidate[];
 }
 
 /** An accept by a person, a hand-over (queue --advance) or a retry request (run-log.schema.json, run_event). */
@@ -264,6 +285,10 @@ export interface EvalRequest {
   trigger_note?: string;
   requested_at: string;
   requested_by: string;
+  /** An answer to a question: the id of the request whose run asked it. */
+  answers?: string;
+  /** Part of an answer: products this one is not a duplicate of. */
+  not_duplicate_of?: string[];
 }
 export interface IndexEvalRequest extends EvalRequest { path: string; state: 'queued' | 'done' | string }
 
@@ -372,4 +397,6 @@ export interface RadarIndex {
   eval_requests: IndexEvalRequest[];
   /** Every capture, newest first. Empty in an older index. */
   captures: IndexCapture[];
+  /** Runs that stopped with a question, newest first. Empty in an older index. */
+  open_questions: OpenQuestion[];
 }

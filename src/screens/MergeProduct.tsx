@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { useNavigate, useParams } from 'react-router-dom';
+import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { MergePreviewView } from '../components/MergePreview.tsx';
 import { SingleProductPicker } from '../components/ProductPicker.tsx';
 import { Field, PageHeader } from '../components/ui.tsx';
@@ -17,7 +17,12 @@ export function MergeProduct() {
   const navigate = useNavigate();
   const index = app.index;
   const product = index?.products.find(p => p.id === id);
-  const [keep, setKeep] = useState<string | null>(null);
+  // ?keep=<id> preselects the product to keep (the Review queue links here for "Same product").
+  const [params] = useSearchParams();
+  const suggested = params.get('keep');
+  const [keep, setKeep] = useState<string | null>(
+    suggested && suggested !== id && index?.products.some(p => p.id === suggested) ? suggested : null,
+  );
   const [name, setName] = useState('');
   const [preview, setPreview] = useState<MergePreview | null>(null);
   const [busy, setBusy] = useState<'preview' | 'merge' | null>(null);
@@ -88,12 +93,12 @@ export function MergeProduct() {
       {preview && (
         <section aria-labelledby="merge-preview-heading">
           <h2 id="merge-preview-heading">Preview: {product.name} into {kept?.name ?? preview.input.keep}</h2>
-          <MergePreviewView preview={preview} />
-          <div className="form-actions">
+          <div className="form-actions review-bar">
             <button type="button" className="button primary" disabled={busy !== null || preview.errors.length > 0} onClick={() => { void merge(); }}>
               {busy === 'merge' ? 'Merging...' : 'Confirm merge'}
             </button>
           </div>
+          <MergePreviewView preview={preview} />
         </section>
       )}
     </>

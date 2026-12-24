@@ -3,9 +3,11 @@
 
 import { config, paths } from '../config.ts';
 import { RepoError } from './client.ts';
+import { safeHttpUrl } from './markdown.ts';
+import { SLUG_PATTERN } from './slug.ts';
 import type { RepoClient } from './client.ts';
 import type { Dossier, RadarIndex, Taxonomy } from './types.ts';
-import { isRecord, isRunLogEntry } from './validators.ts';
+import { isOpenQuestion, isRecord, isRunLogEntry } from './validators.ts';
 
 export class LoadError extends Error {}
 
@@ -142,6 +144,15 @@ export function normalizeIndex(raw: unknown): RadarIndex {
       triage: text(c.triage),
       path: text(c.path, paths.capture(c.id)),
       excerpt: text(c.excerpt),
+    })),
+    // Absent in an index built before questions were typed.
+    open_questions: list<unknown>(raw.open_questions).filter(isOpenQuestion).map(q => ({
+      ...q,
+      candidates: list<Record<string, unknown>>(q.candidates).filter(isRecord).map(c => ({
+        ...(typeof c.id === 'string' && SLUG_PATTERN.test(c.id) ? { id: c.id } : {}),
+        ...(typeof c.name === 'string' && c.name !== '' ? { name: c.name } : {}),
+        ...(typeof c.url === 'string' && safeHttpUrl(c.url) ? { url: c.url } : {}),
+      })).filter(c => Object.keys(c).length > 0),
     })),
   };
 }

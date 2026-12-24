@@ -14,7 +14,7 @@ import type { MergeResult, PlanEntry } from './merge.ts';
 import { evalRequestId, noteId, slugify, truncateSlug, uniqueId } from './slug.ts';
 import { assignCapture, dismissCapture, REASON_MAX, retractEntry } from './timeline.ts';
 import type {
-  CaptureFrontMatter, Comparison, ComparisonCell, EvalRequest, IndexProduct, NoteFrontMatter, Product, Proposed, ProposedCell, RadarIndex, Relation, Taxonomy,
+  CaptureFrontMatter, Comparison, ComparisonCell, EvalRequest, IndexProduct, NoteFrontMatter, OpenQuestion, Product, Proposed, ProposedCell, RadarIndex, Relation, Taxonomy,
   UpdatesFile, Vendor,
 } from './types.ts';
 import {
@@ -577,6 +577,44 @@ export async function createProduct(
     vendors: newVendor ? [newVendor] : [],
     evalRequests: [request],
   };
+}
+
+/** How a person answers a question in the Review queue. */
+export type QuestionAnswer =
+  | { kind: 'url'; url: string }
+  | { kind: 'not-duplicate'; products: string[] }
+  | { kind: 'run-again' };
+
+/**
+ * The request that answers a question: written once like every request, it names the request whose
+ * run asked (`answers`) and carries the answer. The queue then closes the asked request and runs this
+ * one in the lane that asked.
+ */
+export function buildAnswerRequest(question: OpenQuestion, productName: string, answer: QuestionAnswer, when: Date): EvalRequest {
+  const request: EvalRequest = { ...buildEvalRequest(question.product, productName, undefined, undefined, when), answers: question.request_id };
+  if (answer.kind === 'url') request.url = answer.url.trim();
+  if (answer.kind === 'not-duplicate') request.not_duplicate_of = [...new Set(answer.products)];
+  return request;
+}
+
+export async function answerQuestion(
+  client: RepoClient, context: WriteContext, question: OpenQuestion, productName: string, answer: QuestionAnswer, now: Date,
+): Promise<WriteResult> {
+  if (!context.productIds.has(question.product)) throw new ValidationError([`the product "${question.product}" is no longer in the index. Reload it.`]);
+  if (answer.kind === 'url' && !/^https:\/\/[^\s]+$/i.test(answer.url.trim())) throw new ValidationError(['the start page must be an https address']);
+  if (answer.kind === 'not-duplicate' && answer.products.length === 0) throw new ValidationError(['name the product this one is not a duplicate of']);
+  const request = buildAnswerRequest(question, productName, answer, now);
+  check(validateEvalRequest(request));
+  const path = paths.evalRequest(request.id);
+  const prepared = await prepare(client, [path]);
+  if (prepared.texts[path] !== null) throw new ConflictError('a request with the same id already exists. Wait a second and try again.', [path]);
+  const verb = answer.kind === 'url' ? `start page ${request.url}` : answer.kind === 'not-duplicate' ? `not a duplicate of ${request.not_duplicate_of?.join(', ')}` : 'run again';
+  const { commitSha } = await client.commitFiles({
+    message: `answer: ${question.request_id} (${verb})`,
+    files: [{ path, content: serializeJson(request) }],
+    base: { commitSha: prepared.base.commitSha, shas: { [path]: null } },
+  });
+  return { ...empty(commitSha, `Answer for ${productName}`), evalRequests: [request] };
 }
 
 export interface AcceptInput {

@@ -1,7 +1,7 @@
 // Synthetic data for the demo mode and the tests. Every name, product, vendor,
 // subtype, price and quote in this file is invented.
 
-import type { Comparison, Dossier, EvalForm, IndexCapture, IndexNote, IndexProduct, Product, RadarIndex, RunAttempt, RunLogEntry, Taxonomy, UpdatesFile, Vendor } from '../src/lib/types.ts';
+import type { Comparison, Dossier, EvalForm, IndexCapture, IndexNote, IndexProduct, OpenQuestion, Product, RadarIndex, RunAttempt, RunLogEntry, Taxonomy, UpdatesFile, Vendor } from '../src/lib/types.ts';
 
 export const demoTaxonomy: Taxonomy = {
   version: 1,
@@ -232,6 +232,22 @@ function attempt(partial: Partial<RunAttempt> & Pick<RunAttempt, 'id' | 'request
  * then a refresh that failed the gate locally, was handed to the advanced model and was accepted.
  * Globex Grid: an interrupted run, a run without evidence, a retry by a person and a failed API run.
  */
+/** Runs that stopped with a question: a possible duplicate and a missing product page. */
+export const demoOpenQuestions: OpenQuestion[] = [
+  {
+    product: 'acme-sheets-connector', request_id: 'acme-sheets-connector-20260503T080000Z', attempt_id: 'acme-sheets-connector-20260503T080000Z@20260503T220000Z',
+    asked: '2026-05-03T22:01:00Z', lane: 'main', engine: 'local', model: 'local-model', kind: 'duplicate',
+    text: '"Acme Sheets Connector" (acme-sheets-connector) may duplicate "Acme Sheets" (acme-sheets): same vendor and one name contains the other. Is it the same product, a new product from a known vendor, or a rename?',
+    candidates: [{ id: 'acme-sheets', name: 'Acme Sheets' }],
+  },
+  {
+    product: 'initech-tabulate', request_id: 'initech-tabulate-20260503T081000Z', attempt_id: 'initech-tabulate-20260503T081000Z@20260503T230000Z',
+    asked: '2026-05-03T23:02:00Z', lane: 'advanced', engine: 'claude-code', model: 'remote-model', kind: 'no-page',
+    text: 'No product page could be confirmed for "Initech Tabulate" (none of the pages is the product page). Which URL should the evaluation start from?',
+    candidates: [{ url: 'https://initech.example/' }, { url: 'https://initech.example/tabulate/manual.pdf' }],
+  },
+];
+
 export const demoRunHistory: Record<string, RunLogEntry[]> = {
   'acme-sheets': [
     attempt({ id: 'acme-sheets-20260115T090000Z@20260115T090200Z', request_id: 'acme-sheets-20260115T090000Z', attempt: 1, lane: 'manual', started: '2026-01-15T09:02:00.000Z', minutes: 51, outcome: 'awaiting-review', reason: 'evaluated; the branch waits for a person to accept it', branch: 'eval/acme-sheets-20260115', dossier_version: 1 }),
@@ -563,7 +579,10 @@ export const demoIndex: RadarIndex = {
   eval_requests: [
     { id: 'acme-sheets-20260301T120000Z', product: 'acme-sheets', name: 'Acme Sheets', requested_at: '2026-03-01T12:00:00Z', requested_by: 'human', path: 'data/eval-requests/acme-sheets-20260301T120000Z.json', state: 'done' },
     { id: 'acme-pixel-queue-20260502T100000Z', product: 'acme-pixel-queue', name: 'Acme Pixel Queue', url: 'https://acme.example/pixel-queue', trigger_note: 'Seen in a webinar', requested_at: '2026-05-02T10:00:00Z', requested_by: 'human', path: 'data/eval-requests/acme-pixel-queue-20260502T100000Z.json', state: 'queued' },
+    { id: 'acme-sheets-connector-20260503T080000Z', product: 'acme-sheets-connector', name: 'Acme Sheets Connector', requested_at: '2026-05-03T08:00:00Z', requested_by: 'batch', path: 'data/eval-requests/acme-sheets-connector-20260503T080000Z.json', state: 'queued' },
+    { id: 'initech-tabulate-20260503T081000Z', product: 'initech-tabulate', name: 'Initech Tabulate', requested_at: '2026-05-03T08:10:00Z', requested_by: 'batch', path: 'data/eval-requests/initech-tabulate-20260503T081000Z.json', state: 'queued' },
   ],
+  open_questions: demoOpenQuestions,
 };
 
 /** A product record as stored on main (without the fields the index build adds). */

@@ -87,7 +87,7 @@ describe('app with the synthetic index', () => {
   it('shows the review queue with the pending evaluation branch', async () => {
     renderApp('/review');
     expect(await screen.findByRole('link', { name: 'eval/acme-pixel-queue-2026-05-03' })).toBeTruthy();
-    expect(screen.getByText('Requests queued (1)')).toBeTruthy();
+    expect(screen.getByText('Requests queued (3)')).toBeTruthy();
   });
 
   it('answers an unknown route and an unknown product without crashing', async () => {
