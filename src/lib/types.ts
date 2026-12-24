@@ -90,7 +90,54 @@ export interface IndexProduct extends Product {
   updates: UpdateEntry[];
   /** Captures filed under the product, newest first. Empty in an older index. */
   capture_ids: string[];
+  /** Evaluation attempts, hand-overs and accepts, oldest first (data/run-log/<id>.json joined with the dossier's history). Empty in an older index. */
+  run_history: RunLogEntry[];
 }
+
+export type RunLane = 'main' | 'advanced' | 'manual';
+export type RunEngine = 'local' | 'claude-code' | 'api';
+
+/** One evaluation attempt (run-log.schema.json, run_attempt). Counts only. */
+export interface RunAttempt {
+  kind: 'attempt';
+  id: string;
+  request_id: string | null;
+  attempt: number;
+  lane: RunLane;
+  engine: RunEngine;
+  model: string;
+  started: string;
+  ended: string;
+  minutes: number;
+  usage: { searches: number; search_limit: number; fetches: number; fetch_limit: number; registry_lookups: number; budget_exhausted: boolean };
+  model_calls: { total: number; failed: number; by_step: Record<string, number> };
+  tokens: { input: number; output: number } | null;
+  cost: { billing: 'local' | 'subscription' | 'api'; usd?: number; notional_usd?: number };
+  privacy_refusals: { queries: number; prompts: number };
+  /** produced | accepted | awaiting-review | gate-failed | handed-over | high-flag-review | needs-human | no-evidence | failed | limit-paused | interrupted | superseded */
+  outcome: string;
+  reason?: string;
+  branch?: string | null;
+  dossier_version?: number | null;
+  reconstructed?: boolean;
+}
+
+/** An accept by a person, a hand-over (queue --advance) or a retry request (run-log.schema.json, run_event). */
+export interface RunEvent {
+  kind: 'event';
+  id: string;
+  /** accepted | handed-over | retry-requested */
+  event: string;
+  at: string;
+  request_id: string | null;
+  by: 'queue' | 'person';
+  to?: RunLane;
+  dossier_version?: number | null;
+  note?: string;
+  reconstructed?: boolean;
+}
+
+export type RunLogEntry = RunAttempt | RunEvent;
 
 export interface NoteFrontMatter {
   id: string;

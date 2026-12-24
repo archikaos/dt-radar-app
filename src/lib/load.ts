@@ -5,7 +5,7 @@ import { config, paths } from '../config.ts';
 import { RepoError } from './client.ts';
 import type { RepoClient } from './client.ts';
 import type { Dossier, RadarIndex, Taxonomy } from './types.ts';
-import { isRecord } from './validators.ts';
+import { isRecord, isRunLogEntry } from './validators.ts';
 
 export class LoadError extends Error {}
 
@@ -110,6 +110,8 @@ export function normalizeIndex(raw: unknown): RadarIndex {
         state: text(u.state),
       })),
       capture_ids: list<unknown>(p.capture_ids).filter(id => typeof id === 'string') as string[],
+      // Absent in an index built before the run log existed.
+      run_history: list<unknown>(p.run_history).filter(isRunLogEntry),
     })),
     notes: list<N>(raw.notes).filter(n => isRecord(n) && typeof n.id === 'string').map(n => ({
       ...n,

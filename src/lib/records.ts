@@ -51,7 +51,7 @@ export interface WriteResult {
   captures?: CaptureFrontMatter[];
 }
 
-const DERIVED_KEYS = ['type', 'vendor_name', 'relations_in', 'note_ids', 'comparison_ids', 'evaluated_via', 'dossier', 'eval', 'updates', 'capture_ids'] as const;
+const DERIVED_KEYS = ['type', 'vendor_name', 'relations_in', 'note_ids', 'comparison_ids', 'evaluated_via', 'dossier', 'eval', 'updates', 'capture_ids', 'run_history'] as const;
 
 /** The stored product record, without the fields the index build adds. */
 export function toProductRecord(product: IndexProduct | Product): Product {

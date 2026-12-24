@@ -1,7 +1,7 @@
 // Synthetic data for the demo mode and the tests. Every name, product, vendor,
 // subtype, price and quote in this file is invented.
 
-import type { Comparison, Dossier, EvalForm, IndexCapture, IndexNote, IndexProduct, Product, RadarIndex, Taxonomy, UpdatesFile, Vendor } from '../src/lib/types.ts';
+import type { Comparison, Dossier, EvalForm, IndexCapture, IndexNote, IndexProduct, Product, RadarIndex, RunAttempt, RunLogEntry, Taxonomy, UpdatesFile, Vendor } from '../src/lib/types.ts';
 
 export const demoTaxonomy: Taxonomy = {
   version: 1,
@@ -149,6 +149,7 @@ function product(partial: Partial<IndexProduct> & Pick<IndexProduct, 'id' | 'nam
     eval: 'none',
     updates: [],
     capture_ids: [],
+    run_history: [],
     ...partial,
   };
 }
@@ -214,6 +215,44 @@ function indexUpdates(productId: string): IndexProduct['updates'] {
   return [...entries].sort((a, b) => b.date.localeCompare(a.date) || b.id.localeCompare(a.id));
 }
 
+/** A synthetic attempt record (run-log.schema.json); fields not given are typical of a local run. */
+function attempt(partial: Partial<RunAttempt> & Pick<RunAttempt, 'id' | 'request_id' | 'attempt' | 'started' | 'minutes' | 'outcome'>): RunAttempt {
+  const ended = new Date(Date.parse(partial.started) + partial.minutes * 60000).toISOString();
+  return {
+    kind: 'attempt', lane: 'main', engine: 'local', model: 'local-model-a', ended,
+    usage: { searches: 30, search_limit: 40, fetches: 58, fetch_limit: 85, registry_lookups: 1, budget_exhausted: false },
+    model_calls: { total: 42, failed: 0, by_step: { extract: 24, verify: 10, identity: 2, categorize: 1, assess: 4, summary: 1 } },
+    tokens: { input: 410000, output: 52000 }, cost: { billing: 'local' }, privacy_refusals: { queries: 0, prompts: 0 },
+    ...partial,
+  };
+}
+
+/**
+ * Run histories as the index lists them (oldest first). Acme Sheets: a run by hand accepted by a person,
+ * then a refresh that failed the gate locally, was handed to the advanced model and was accepted.
+ * Globex Grid: an interrupted run, a run without evidence, a retry by a person and a failed API run.
+ */
+export const demoRunHistory: Record<string, RunLogEntry[]> = {
+  'acme-sheets': [
+    attempt({ id: 'acme-sheets-20260115T090000Z@20260115T090200Z', request_id: 'acme-sheets-20260115T090000Z', attempt: 1, lane: 'manual', started: '2026-01-15T09:02:00.000Z', minutes: 51, outcome: 'awaiting-review', reason: 'evaluated; the branch waits for a person to accept it', branch: 'eval/acme-sheets-20260115', dossier_version: 1 }),
+    { kind: 'event', id: 'accepted:acme-sheets-20260115T090000Z@20260116T080000Z', event: 'accepted', at: '2026-01-16T08:00:00.000Z', request_id: 'acme-sheets-20260115T090000Z', by: 'person', dossier_version: 1, note: 'accepted from eval/acme-sheets-20260115' },
+    attempt({ id: 'acme-sheets-20260301T120000Z@20260301T120100Z', request_id: 'acme-sheets-20260301T120000Z', attempt: 1, started: '2026-03-01T12:01:00.000Z', minutes: 47, outcome: 'handed-over', reason: 'quality gate not passed: 11 of 31 applicable required fields evidenced (at least 14 needed); branch removed, queued for the advanced model', branch: 'eval/acme-sheets-20260301' }),
+    attempt({
+      id: 'acme-sheets-20260301T120000Z@20260301T125500Z', request_id: 'acme-sheets-20260301T120000Z', attempt: 2, lane: 'advanced', engine: 'claude-code', model: 'claude-model-b',
+      started: '2026-03-01T12:55:00.000Z', minutes: 38, outcome: 'accepted', reason: 'quality gate passed (19 of 31 required fields evidenced, 16 verified)', branch: 'eval/acme-sheets-20260301', dossier_version: 2,
+      usage: { searches: 44, search_limit: 60, fetches: 81, fetch_limit: 100, registry_lookups: 2, budget_exhausted: false },
+      model_calls: { total: 36, failed: 1, by_step: { extract: 20, verify: 9, identity: 2, categorize: 1, assess: 3, summary: 1 } },
+      tokens: { input: 690000, output: 61000 }, cost: { billing: 'subscription', notional_usd: 3.1 }, privacy_refusals: { queries: 0, prompts: 1 },
+    }),
+  ],
+  'globex-grid': [
+    attempt({ id: 'globex-grid-20260401T070000Z@20260401T070100Z', request_id: 'globex-grid-20260401T070000Z', attempt: 1, started: '2026-04-01T07:01:00.000Z', minutes: 0, outcome: 'interrupted', reason: 'the run was killed, timed out or the machine restarted before it finished', model: 'unknown', model_calls: { total: 0, failed: 0, by_step: {} }, tokens: null, usage: { searches: 0, search_limit: 0, fetches: 0, fetch_limit: 0, registry_lookups: 0, budget_exhausted: false } }),
+    attempt({ id: 'globex-grid-20260401T070000Z@20260401T073000Z', request_id: 'globex-grid-20260401T070000Z', attempt: 2, started: '2026-04-01T07:30:00.000Z', minutes: 12, outcome: 'no-evidence', reason: 'no claim with a verifiable quote could be recorded from 2 source(s); nothing was written' }),
+    { kind: 'event', id: 'retry-requested:globex-grid-20260401T070000Z@20260402T090000Z', event: 'retry-requested', at: '2026-04-02T09:00:00.000Z', request_id: 'globex-grid-20260401T070000Z', by: 'person', to: 'main', note: 'queue --retry' },
+    attempt({ id: 'globex-grid-20260401T070000Z@20260402T100000Z', request_id: 'globex-grid-20260401T070000Z', attempt: 3, lane: 'advanced', engine: 'api', model: 'claude-model-b', started: '2026-04-02T10:00:00.000Z', minutes: 9, outcome: 'failed', reason: 'the model service refused the credentials', cost: { billing: 'api', usd: 1.2 } }),
+  ],
+};
+
 export const demoProducts: IndexProduct[] = [
   product({
     id: 'acme-sheets', name: 'Acme Sheets', vendor: 'acme-software', primary_subtype: 'sheet-editor', status: 'approved',
@@ -231,7 +270,7 @@ export const demoProducts: IndexProduct[] = [
     relations: [{ type: 'similar_to', product: 'globex-grid' }],
     relations_in: [{ type: 'extends', product: 'acme-sheets-connector', note: 'Needs version 5' }],
     note_ids: ['2026-03-02-acme-sheets-demo-a1b2'], comparison_ids: ['sheet-editors', 'sheet-editor-scorecard'],
-    updates: indexUpdates('acme-sheets'), capture_ids: ['2026-04-20-acme-sheets-4-2-a1b2'],
+    updates: indexUpdates('acme-sheets'), capture_ids: ['2026-04-20-acme-sheets-4-2-a1b2'], run_history: demoRunHistory['acme-sheets'] ?? [],
     dossier: {
       dossier_version: 2, generated_at: '2026-03-01T13:00:00Z',
       summary: 'Acme Sheets edits tabular sheets in a desktop and a web client. Synthetic record.',
@@ -242,7 +281,7 @@ export const demoProducts: IndexProduct[] = [
     legacy: { old_category: 'Tables', imported: true },
   }),
   product({
-    id: 'globex-grid', name: 'Globex Grid', vendor: 'globex-labs', primary_subtype: 'sheet-editor', status: 'evaluating',
+    id: 'globex-grid', name: 'Globex Grid', vendor: 'globex-labs', primary_subtype: 'sheet-editor', status: 'evaluating', run_history: demoRunHistory['globex-grid'] ?? [],
     website: 'https://globex.example/grid',
     status_history: [
       { date: '2026-01-12', from: null, to: 'discovered', reason: 'synthetic record' },
@@ -531,7 +570,7 @@ export const demoIndex: RadarIndex = {
 export function demoProductRecord(id: string): Product {
   const found = demoProducts.find(p => p.id === id);
   if (!found) throw new Error(`no demo product ${id}`);
-  const { type: _t, vendor_name: _v, relations_in: _r, note_ids: _n, comparison_ids: _c, evaluated_via: _ev, dossier: _d, eval: _e, updates: _u, capture_ids: _k, ...record } = found;
+  const { type: _t, vendor_name: _v, relations_in: _r, note_ids: _n, comparison_ids: _c, evaluated_via: _ev, dossier: _d, eval: _e, updates: _u, capture_ids: _k, run_history: _h, ...record } = found;
   return record;
 }
 

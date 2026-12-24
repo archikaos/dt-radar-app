@@ -5,7 +5,7 @@
 
 import { rubricOf } from './scorecard.ts';
 import { SLUG_PATTERN } from './slug.ts';
-import type { Taxonomy } from './types.ts';
+import type { RunLogEntry, Taxonomy } from './types.ts';
 
 const DATE = /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/;
 const CREATED = /^[0-9]{4}-[0-9]{2}-[0-9]{2}(T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]+)?(Z|[+-][0-9]{2}:[0-9]{2}))?$/;
@@ -369,6 +369,37 @@ export function validateCaptureFrontMatter(value: unknown, context: CaptureConte
   }
   if ('triage' in value) c.oneOf('triage', value.triage, CAPTURE_TRIAGE, 'state');
   return c.errors;
+}
+
+const RUN_OUTCOMES = ['produced', 'accepted', 'awaiting-review', 'gate-failed', 'handed-over', 'high-flag-review', 'needs-human', 'no-evidence', 'failed', 'limit-paused', 'interrupted', 'superseded'];
+const RUN_EVENTS = ['accepted', 'handed-over', 'retry-requested'];
+const RUN_LANES = ['main', 'advanced', 'manual'];
+const RUN_ENGINES = ['local', 'claude-code', 'api'];
+const count = (v: unknown): boolean => typeof v === 'number' && Number.isFinite(v) && v >= 0;
+
+/**
+ * A run-log record from the index (run-log.schema.json). The app only reads these; a record that does
+ * not have the fields the run history shows is left out rather than shown half.
+ */
+export function isRunLogEntry(value: unknown): value is RunLogEntry {
+  if (!isRecord(value) || typeof value.id !== 'string' || value.id === '') return false;
+  if (value.kind === 'event') {
+    return typeof value.event === 'string' && RUN_EVENTS.includes(value.event) && typeof value.at === 'string'
+      && (value.by === 'queue' || value.by === 'person');
+  }
+  if (value.kind !== 'attempt') return false;
+  const usage = value.usage;
+  const calls = value.model_calls;
+  const cost = value.cost;
+  return typeof value.outcome === 'string' && RUN_OUTCOMES.includes(value.outcome)
+    && typeof value.lane === 'string' && RUN_LANES.includes(value.lane)
+    && typeof value.engine === 'string' && RUN_ENGINES.includes(value.engine)
+    && typeof value.model === 'string' && typeof value.started === 'string' && typeof value.ended === 'string'
+    && count(value.minutes) && count(value.attempt)
+    && isRecord(usage) && count(usage.searches) && count(usage.search_limit) && count(usage.fetches) && count(usage.fetch_limit) && count(usage.registry_lookups)
+    && isRecord(calls) && count(calls.total) && count(calls.failed) && isRecord(calls.by_step)
+    && isRecord(cost) && (cost.billing === 'local' || cost.billing === 'subscription' || cost.billing === 'api')
+    && isRecord(value.privacy_refusals);
 }
 
 /** data/updates/<product-id>.json (updates.schema.json). */

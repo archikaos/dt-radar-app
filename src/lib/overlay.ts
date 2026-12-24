@@ -26,7 +26,7 @@ export function applyOverlay(index: RadarIndex, pending: PendingWrite[]): RadarI
     for (const product of write.products) {
       const previous = products.get(product.id);
       products.set(product.id, {
-        relations_in: [], note_ids: [], comparison_ids: [], evaluated_via: [], dossier: null, eval: 'none', updates: [], capture_ids: [],
+        relations_in: [], note_ids: [], comparison_ids: [], evaluated_via: [], dossier: null, eval: 'none', updates: [], capture_ids: [], run_history: [],
         ...previous,
         ...product,
         type: typeOfSubtype.get(product.primary_subtype) ?? null,
